@@ -19,7 +19,7 @@
     "dayjs": "1.11.23",
     "js-big-decimal": "2.2.0",
     "jsqr": "1.4.0",
-    "lucide-solid": "1.77.0",
+    "lucide-solid": "1.81.0",
     "pdfjs-dist": "6.5.438",
     "solid-js": "1.9.20",
     "tailwind-merge": "3.7.1"
@@ -28,7 +28,7 @@
     "@tailwindcss/vite": "4.3.5",
     "tailwindcss": "4.3.5",
     "typescript": "7.0.2",
-    "vite": "8.3.8",
+    "vite": "8.4.0",
     "vite-plugin-solid": "2.11.17"
   }
 }
