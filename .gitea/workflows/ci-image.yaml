@@ -35,7 +35,7 @@ env:
   REGISTRY: git.chenantunez.com
   IMAGE_PATH: cwchen-twn/rigel-ledger-ci
   # renovate: datasource=github-releases depName=jdx/mise extractVersion=^v(?<version>.+)$
-  MISE_VERSION: "2026.11.11"
+  MISE_VERSION: "2026.11.14"
 
 jobs:
   build:
