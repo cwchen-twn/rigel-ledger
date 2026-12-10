@@ -21,7 +21,7 @@
     "jsqr": "1.4.0",
     "lucide-solid": "1.88.0",
     "pdfjs-dist": "6.5.438",
-    "solid-js": "1.9.20",
+    "solid-js": "2.0.5",
     "tailwind-merge": "3.7.3"
   },
   "devDependencies": {
