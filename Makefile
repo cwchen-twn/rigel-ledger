@@ -40,16 +40,19 @@ tidy:
 	go fmt ./...
 	markdownlint-cli2 --fix
 
-##lint: Static checks, read-only and quick (the pre-commit hook) - file hygiene, markdown, gofmt, vet, staticcheck, sqlc diff
+##lint: Static checks, read-only and quick (the pre-commit hook) - file hygiene, markdown, agent budgets, gofmt, vet, staticcheck, sqlc diff
 .PHONY: lint
-lint: lint/hygiene lint/markdown lint/go lint/sqlc
+lint: lint/hygiene lint/markdown lint/claude lint/go lint/sqlc
 
-.PHONY: lint/hygiene lint/markdown lint/go lint/sqlc
+.PHONY: lint/hygiene lint/markdown lint/claude lint/go lint/sqlc
 # the pre-commit file checks on every file (make-lint and make-audit would recurse; the others only apply to a commit)
 lint/hygiene:
 	SKIP=make-lint,make-audit,no-commit-to-branch,gitleaks pre-commit run --all-files --show-diff-on-failure
 lint/markdown:
 	markdownlint-cli2
+# CLAUDE.md, .claude/rules and repo skills within their size budgets; every rule path-scoped to real files
+lint/claude:
+	./scripts/claude-budget.sh
 lint/go:
 	@test -z "$$(gofmt -l .)" || { gofmt -l .; echo "run: make tidy"; exit 1; }
 	go vet ./...
