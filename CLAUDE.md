@@ -146,9 +146,9 @@ Workflow steps have repo skills: `db-change`, `frontend-ui`, `translation`, `com
 ## CI and releases
 
 Gitea (`git.chenantunez.com`, private) is the primary remote and push-mirrors every commit and tag to the public GitHub
-repo. **CI (`ci`, `rigel-sync`, `ci-image`) runs only on Gitea**; GitHub only publishes images and releases. A PR runs
-`ci` (`make audit` against PostgreSQL 18) unless it is docs-only (every changed file matches `**/*.md`, `docs/**`,
-`LICENSE` or `.mailmap`). Jobs, runners, images, secrets and pins: `.claude/rules/ci.md`.
+repo. **CI (`ci`, `rigel-sync`, `ci-image`) runs only on Gitea**; GitHub only publishes images and releases. Every PR runs
+`ci` (`make audit` against PostgreSQL 18): `main` requires its `ci / audit (pull_request)` status (renovate-config#32).
+Jobs, runners, images, secrets and pins: `.claude/rules/ci.md`.
 
 ## Deploying
 

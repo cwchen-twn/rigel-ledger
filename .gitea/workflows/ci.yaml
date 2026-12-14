@@ -10,9 +10,10 @@
 # volume (/ci-cache): content-addressed, so sharing them between jobs and repos is safe.
 #
 # Triggers: push to main + pull_request, not every push: a PR branch push used to run CI twice (push and
-# pull_request), one after the other on what was then a single runner. Docs-only changes skip it (paths-ignore);
-# markdownlint still runs on them in the pre-commit hook. There is no branch protection, so a skipped run
-# blocks nothing. integrations/rigel-sync has its own path-filtered workflow.
+# pull_request), one after the other on what was then a single runner. Docs-only pushes to main skip it
+# (paths-ignore); every PR runs it, because main's branch protection requires `ci / audit (pull_request)` and a
+# status that never arrives blocks the merge (renovate-config#32). integrations/rigel-sync has its own
+# path-filtered workflow.
 #
 # Runner facts (labels: catopia/hcloud#212, hcloud k3s/helm/act-runner/CLAUDE.md):
 #   * `linux` is the runner pool (histesting), off the VPS. Checkout uses the
@@ -34,13 +35,7 @@ on:
       - "docs/**"
       - LICENSE
       - .mailmap
-  pull_request:
-    paths-ignore:
-      - "*.md" # Gitea's matcher may want at least one directory for **/
-      - "**/*.md"
-      - "docs/**"
-      - LICENSE
-      - .mailmap
+  pull_request: # every PR, docs-only ones too: main requires `ci / audit (pull_request)` (renovate-config#32)
   workflow_dispatch:
 
 jobs:

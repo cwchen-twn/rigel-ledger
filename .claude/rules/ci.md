@@ -21,14 +21,14 @@ those pairs must stay behaviourally identical — change one, change the other i
 
 | Trigger | `ci` (`make audit` against PostgreSQL 18) | `rigel-sync` (`make rigel-sync/check`) | `ci-image` | `image` | `release` (GoReleaser) |
 |---|---|---|---|---|---|
-| pull request | yes, unless docs-only | if `integrations/rigel-sync/**`, `ci/**` or `mise.toml` changed | build only, if `mise.toml`, `.pre-commit-config.yaml` or `ci/**` changed | — | — |
+| pull request | yes, always (required check) | if `integrations/rigel-sync/**`, `ci/**` or `mise.toml` changed | build only, if `mise.toml`, `.pre-commit-config.yaml` or `ci/**` changed | — | — |
 | push to `main` | yes, unless docs-only | same | `:main`, `:sha-<12>`, same paths | `:sha-<12>`, `:latest` | — |
 | tag `vX.Y.Z` | — | — | — | `:vX.Y.Z`, `:sha-<12>` | binaries (linux/darwin × amd64/arm64) + checksums |
 
 - A PR branch push runs `ci` once (the `pull_request` event), not also as a `push`: what was then a single runner ran both,
-  one after the other. Docs-only means every changed file matches `**/*.md`, `docs/**`, `LICENSE` or `.mailmap`;
-  markdownlint still checks those in the pre-commit hook. There is no branch protection, so a skipped run blocks
-  nothing.
+  one after the other. Docs-only (a push to `main`) means every changed file matches `**/*.md`, `docs/**`, `LICENSE`
+  or `.mailmap`. Every PR runs `ci`: `main`'s branch protection requires `ci / audit (pull_request)`, and a status
+  that never arrives blocks the merge (renovate-config#32).
 - CI runs nothing that isn't a make target. `ci` and `rigel-sync` run in `rigel-ledger-ci:main` (`ci/Dockerfile`:
   every `mise.toml` tool, pre-commit's hook environments, PostgreSQL 18, Chromium and the CAPTCHA model; no code),
   from `git.chenantunez.com/cwchen-twn/rigel-ledger-ci`. Each job runs
