@@ -18,15 +18,15 @@
     "check": "bun run typecheck && bun run vendor:check && bun run test"
   },
   "devDependencies": {
-    "@types/mailparser": "3.9.0",
-    "@types/node": "24.19.4",
+    "@types/mailparser": "3.10.0",
+    "@types/node": "24.19.5",
     "@types/pngjs": "6.0.5",
     "typescript": "7.0.2"
   },
   "dependencies": {
-    "imapflow": "2.12.2",
+    "imapflow": "2.12.3",
     "jpeg-js": "0.4.4",
-    "mailparser": "3.15.2",
+    "mailparser": "3.15.4",
     "node-forge": "1.4.4",
     "onnxruntime-web": "1.31.1",
     "pdfjs-dist": "6.5.438",
