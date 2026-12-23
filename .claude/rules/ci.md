@@ -35,12 +35,13 @@ those pairs must stay behaviourally identical — change one, change the other i
   `mise install` first (a no-op unless a PR bumped a pin before the image was rebuilt), starts the baked PostgreSQL on
   `localhost:5432` (`ci`), then its make target. `make ci/image` builds the image locally.
 - Runners are picked by label (catopia/hcloud#212, #153): `ci`, `rigel-sync` and `release` run on `linux`, the pool
-  off the VPS; `image` and `ci-image` on `registry-push`, the VPS runner, the only one whose pushes get past
-  Cloudflare's 100 MB request-body cap. `ci-image` builds on the VPS and the pool pulls `:main` from the registry.
+  off the VPS; `image` and `ci-image` on `histesting`, the same runner by its location label, because pushes need its
+  direct route to Gitea past Cloudflare's 100 MB request-body cap. Nothing builds on the VPS (#181). `ci-image` and the
+  jobs share one Docker daemon, so they use a new `:main` as soon as it is tagged, which is after its layers are pushed.
 - `GOCACHE`/`GOMODCACHE` point at `/ci-cache`, the pool runner's own `ci-go-cache` volume, so compiles are warm between
   runs. `ci-image` tags `:main` only when it pushes from main, so a PR's build never replaces what the jobs run in.
-  The Gitea image workflows remove the tags they pushed (the VPS runner's Docker data shares the node's disk,
-  catopia/hcloud#204).
+  The Gitea image workflows remove the tags they pushed, `:main` excepted, and `ci-image` the image a new `:main`
+  replaces, unless a container still uses it (the runner's Docker data shares its node's disk).
 
 - Images: `git.chenantunez.com/cwchen-twn/rigel-ledger` (Gitea) and `ghcr.io/cwchen-twn/rigel-ledger` (GitHub), built
   from the same `Dockerfile`, linux/amd64 only. The image carries `rigel-ledger` (entrypoint) and `rigel-ledger-cli`.
@@ -55,13 +56,12 @@ those pairs must stay behaviourally identical — change one, change the other i
 - Gitea secrets: none on this repo. The workflows read user-level secrets of cwchen-twn: `REGISTRY_USER`
   (`cwchen-twn`), `REGISTRY_TOKEN` (package rw), `RELEASE_TOKEN` (repo write; mapped to `GITEA_TOKEN`, since Gitea
   forbids secret names starting `GITEA_`) and `GH_PUBLIC_TOKEN`. A repo secret of the same name would override them.
-- Gitea runner traps are inherited from hcloud (`hcloud/.gitea/CLAUDE.md`, `k3s/helm/act-runner/CLAUDE.md`): jobs on
-  `registry-push` check out through the in-cluster Service `http://gitea-http.gitea.svc.cluster.local:3000` (job
-  containers lack the runner pod's hostAliases); jobs on `linux` use the public name, since that Service does not
-  exist there (the GoReleaser API too, `gitea_urls`); mise authenticates to api.github.com with
-  `GH_PUBLIC_TOKEN` (a no-scope github.com PAT, a user-level secret shared with Renovate; api.github.com rejects the
-  Gitea job token, and anonymous calls are capped at 60/h): `MISE_GITHUB_TOKEN` in the image jobs, `github_token`
-  with `cache: false` where `mise-action` remains (`release`); docker needs the buildx plugin.
+- Gitea runner traps: hcloud's `.gitea/CLAUDE.md` and, for this runner, PoliciaAPI's `k8s/helm/gitea-runner/README.md`
+  (GitLab). Every job checks out by the public name, since the VPS's in-cluster Service does not exist on histesting
+  (the GoReleaser API too, `gitea_urls`); mise authenticates to api.github.com with `GH_PUBLIC_TOKEN` (a no-scope
+  github.com PAT, a user-level secret shared with Renovate; api.github.com rejects the Gitea job token, and anonymous
+  calls are capped at 60/h): `MISE_GITHUB_TOKEN` in the image jobs, `github_token` with `cache: false` where
+  `mise-action` remains (`release`); docker needs the buildx plugin.
 - Toolchain pins: `mise.toml` pins Go, Bun and Node for this repo (mise puts them on PATH). Go is also in `go.mod` +
   Dockerfile build stage; Bun in `web/package.json` `packageManager` + Dockerfile web stage; the lint and dev tools only
   in `mise.toml`, which also drives the CI image (merging a pin bump rebuilds it). `make upgrade/go version=X.Y.Z` /

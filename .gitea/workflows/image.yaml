@@ -7,13 +7,19 @@
 #   push to main  -> :sha-<12>, :latest   VERSION=sha-<12>
 #   tag vX.Y.Z    -> :vX.Y.Z, :sha-<12>   VERSION=X.Y.Z
 #
-# The recipe is hcloud's .gitea/workflows/musicbox.yaml, including why:
-#   * runs-on: registry-push, the VPS runner, the only one that can push here:
-#     the push goes to git.chenantunez.com but never leaves the node -- the
-#     runner pod's hostAliases resolve it to 10.0.1.1, so Cloudflare's 100MB
-#     request cap does not apply; dockerd lives in that pod and inherits them
+# Runner facts (the same recipe as catopia-dms's image.yaml):
+#   * runs-on: histesting, not registry-push: that is the hcloud VPS, which also
+#     hosts Gitea and is short on disk and memory (#181). Not linux either: the
+#     push needs this runner's direct route to Gitea -- the runner pod's
+#     hostAliases resolve git.chenantunez.com to the VPS itself, so Cloudflare's
+#     100MB request cap does not apply; dockerd lives in that pod and inherits
+#     them
 #   * actions/checkout runs in a sibling job container WITHOUT those
-#     hostAliases, hence the in-cluster Service URL
+#     hostAliases: it uses the public name through Cloudflare, which is fine for
+#     a clone. The VPS's in-cluster Service does not exist there.
+#   * accepted risk (#181): every repo's `linux` jobs, PR ones included, share
+#     this Docker daemon, so code in one could read the registry token or swap
+#     an image while a build runs. Only a separate runner would prevent it
 #   * the buildx plugin is required: the Dockerfile uses BuildKit syntax and a
 #     modern docker-ce-cli without it falls back to the legacy builder
 #   * REGISTRY_TOKEN is a dedicated token with package read/write, not the
@@ -33,12 +39,10 @@ env:
 
 jobs:
   build:
-    runs-on: registry-push
+    runs-on: histesting
     steps:
       - name: Checkout
         uses: actions/checkout@v7.0.1
-        with:
-          github-server-url: http://gitea-http.gitea.svc.cluster.local:3000
 
       - name: Install the Docker CLI
         run: |
@@ -56,11 +60,12 @@ jobs:
           docker version
 
       - name: Log in to the registry
+        env:
+          REGISTRY_USER: ${{ secrets.REGISTRY_USER }}
+          REGISTRY_TOKEN: ${{ secrets.REGISTRY_TOKEN }}
         run: |
           set -eu
-          echo "${{ secrets.REGISTRY_TOKEN }}" \
-            | docker login "$REGISTRY" \
-                -u "${{ secrets.REGISTRY_USER }}" --password-stdin
+          echo "$REGISTRY_TOKEN" | docker login "$REGISTRY" -u "$REGISTRY_USER" --password-stdin
 
       - name: Build and push
         run: |
@@ -106,10 +111,9 @@ jobs:
           echo "pushed $SYNC: $TAGS"
 
       - name: Remove the pushed images
-        # The runner's Docker data shares the node's root disk (catopia/hcloud#204):
-        # pushed images are in the registry, so they need not wait for the 6-hourly
-        # prune. A tag is removed only while it still names this run's build, so an
-        # overlapping run's fresh :latest is left alone.
+        # The runner's Docker data shares its node's root disk, and pushed images are
+        # in the registry. A tag is removed only while it still names this run's
+        # build, so an overlapping run's fresh :latest is left alone.
         if: always()
         run: |
           set -u

@@ -20,9 +20,9 @@
 #     public name: the in-cluster Service does not exist from there.
 #   * Job containers sit on docker's default bridge, which has no service DNS:
 #     hence PostgreSQL inside the job container rather than a `services:` one.
-#   * ci-image.yaml builds :main on the VPS (registry-push); the pool pulls it
-#     through Cloudflare (only request bodies are capped). Pin drift is covered
-#     by `mise install` below either way.
+#   * ci-image.yaml builds :main on this same runner (histesting), so the job
+#     runs in the local copy as soon as a build on main is pushed. Pin drift is
+#     covered by `mise install` below either way.
 
 name: ci
 
