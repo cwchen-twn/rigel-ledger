@@ -69,8 +69,12 @@ jobs:
           mise install
 
       - name: Start PostgreSQL 18
+        # No flushing to disk: the cluster dies with this container, so a crash has nothing to lose, and on
+        # the runner's slow disk CREATE DATABASE ran past the tests' 60 s limit (run 3078).
         run: |
-          pg_ctlcluster 18 main start
+          pg_ctlcluster 18 main start -o "-c fsync=off -c synchronous_commit=off -c full_page_writes=off"
+          su postgres -c "psql -Atqc \"SELECT current_setting('fsync'), current_setting('synchronous_commit'), current_setting('full_page_writes')\"" \
+            | tee /dev/stderr | grep -qxF 'off|off|off'
           su postgres -c "psql -qc \"ALTER USER postgres PASSWORD 'postgres'\""
 
       - name: make audit
