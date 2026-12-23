@@ -63,6 +63,13 @@ func NewWithDSN(t testing.TB) (*db.Store, string) {
 		t.Skip("TEST_DATABASE_URL not set; skipping database test")
 	}
 
+	// Before the context below: building the template, or waiting for another
+	// package to build it, has its own limit and must not use up this test's.
+	templateOnce.Do(func() { templateName, templateErr = ensureTemplate(base) })
+	if templateErr != nil {
+		t.Fatalf("migrated template database: %v", templateErr)
+	}
+
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 
@@ -71,11 +78,6 @@ func NewWithDSN(t testing.TB) (*db.Store, string) {
 		t.Fatalf("connect to TEST_DATABASE_URL: %v", err)
 	}
 	defer admin.Close(ctx)
-
-	templateOnce.Do(func() { templateName, templateErr = ensureTemplate(base) })
-	if templateErr != nil {
-		t.Fatalf("migrated template database: %v", templateErr)
-	}
 
 	suffix := make([]byte, 6)
 	_, _ = rand.Read(suffix)
@@ -126,7 +128,7 @@ func ensureTemplate(base string) (string, error) {
 	defer cancel()
 	admin, err := pgx.Connect(ctx, base)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("connect to TEST_DATABASE_URL: %w", err)
 	}
 	defer admin.Close(ctx)
 	if _, err := admin.Exec(ctx, "SELECT pg_advisory_lock($1)", templateLock); err != nil {
