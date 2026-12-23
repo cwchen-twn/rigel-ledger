@@ -7,8 +7,9 @@
 # It runs on the `linux` pool, off the VPS (catopia/hcloud#212), so checkout and
 # the API (gitea_urls in .goreleaser.yaml) use the public name: the in-cluster
 # Service does not exist there. The uploads go through Cloudflare, whose 100MB
-# request-body cap is far above the ~12MB archives; should one outgrow it, this
-# job moves to registry-push with the in-cluster gitea_urls.
+# request-body cap is far above the ~12MB archives. Split a larger file, or
+# ship it as an image: histesting does not lift the cap, because its direct route
+# to Gitea is dockerd's, and this upload runs in the job container.
 
 name: release
 
