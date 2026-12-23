@@ -40,8 +40,8 @@ those pairs must stay behaviourally identical — change one, change the other i
   jobs share one Docker daemon, so they use a new `:main` as soon as it is tagged, which is after its layers are pushed.
 - `GOCACHE`/`GOMODCACHE` point at `/ci-cache`, the pool runner's own `ci-go-cache` volume, so compiles are warm between
   runs. `ci-image` tags `:main` only when it pushes from main, so a PR's build never replaces what the jobs run in.
-  The Gitea image workflows remove the tags they pushed, `:main` excepted, and `ci-image` the image a new `:main`
-  replaces, unless a container still uses it (the runner's Docker data shares its node's disk).
+  The Gitea image workflows leave their images on the runner on purpose; a cleanup is the runner's own business
+  (hispydevelopteam/PoliciaAPI#211).
 
 - Images: `git.chenantunez.com/cwchen-twn/rigel-ledger` (Gitea) and `ghcr.io/cwchen-twn/rigel-ledger` (GitHub), built
   from the same `Dockerfile`, linux/amd64 only. The image carries `rigel-ledger` (entrypoint) and `rigel-ledger-cli`.

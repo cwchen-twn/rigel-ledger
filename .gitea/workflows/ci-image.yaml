@@ -71,7 +71,7 @@ jobs:
           # the runner does not force-pull, so a local :main is what every ci job
           # runs in, and a PR's build must never take that name. Nor :sha-<12>: a
           # fast-forward merge gives the PR's run and main's the same commit, and
-          # one's cleanup would take the tag from the other. Push adds both, from
+          # one could swap the image the other is pushing. Push adds both, from
           # main only.
           docker build \
             --platform linux/amd64 \
@@ -95,27 +95,13 @@ jobs:
           SHA_TAG="sha-$(echo "$GITHUB_SHA" | cut -c1-12)"
           # :main is tagged only once the image is in the registry: jobs on this
           # daemon use the local :main at once, so a failed push must not move it.
-          trap 'docker image rm "$IMG:$SHA_TAG" || true' EXIT
           docker tag "$IMG:run-$GITHUB_RUN_ID" "$IMG:$SHA_TAG"
           docker push "$IMG:$SHA_TAG"
           old="$(docker image inspect -f '{{.Id}}' "$IMG:main" 2>/dev/null || true)"
           docker tag "$IMG:run-$GITHUB_RUN_ID" "$IMG:main"
           if ! docker push "$IMG:main"; then
+            # undo the tag; the rm drops only the name, the run's own tag keeps the image
             if [ -n "$old" ]; then docker tag "$old" "$IMG:main"; else docker image rm "$IMG:main"; fi
             exit 1
           fi
           echo "pushed $IMG: main $SHA_TAG"
-          # The image :main named before is ~4 GB. Without -f, docker keeps it while
-          # a container, even a stopped one, still uses it; then it stays, untagged,
-          # for the runner's own cleanup (hispydevelopteam/PoliciaAPI#211).
-          new="$(docker image inspect -f '{{.Id}}' "$IMG:main")"
-          if [ -n "$old" ] && [ "$old" != "$new" ]; then
-            docker image rm "$old" || echo "the replaced image $old stays (see above)"
-          fi
-
-      - name: Remove this run's tag
-        # :main stays (pushed runs only): it is the image the ci and rigel-sync
-        # jobs run in, so keeping it saves them a ~4 GB pull. This run's tag
-        # goes, and with it a PR build's image.
-        if: always()
-        run: docker image rm "$REGISTRY/$IMAGE_PATH:run-$GITHUB_RUN_ID" || true
