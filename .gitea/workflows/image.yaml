@@ -113,7 +113,9 @@ jobs:
       - name: Remove the pushed images
         # The runner's Docker data shares its node's root disk, and pushed images are
         # in the registry. A tag is removed only while it still names this run's
-        # build, so an overlapping run's fresh :latest is left alone.
+        # build, so an overlapping run's fresh :latest is left alone. Docker refuses
+        # one a container still uses, even a stopped one: it stays, and must not fail
+        # a run whose pushes succeeded.
         if: always()
         run: |
           set -u
@@ -122,7 +124,9 @@ jobs:
           for repo in "$IMG" "$IMG-sync"; do
             own="$(docker image inspect -f '{{.Id}}' "$repo:$SHA_TAG" 2>/dev/null)" || continue
             for ref in $(docker image ls --format '{{.Repository}}:{{.Tag}}' "$repo"); do
-              [ "$(docker image inspect -f '{{.Id}}' "$ref" 2>/dev/null)" = "$own" ] && docker image rm "$ref" >/dev/null
+              if [ "$(docker image inspect -f '{{.Id}}' "$ref" 2>/dev/null)" = "$own" ]; then
+                docker image rm "$ref" >/dev/null || echo "kept $ref"
+              fi
             done
           done
           docker image ls "$IMG*" || true
