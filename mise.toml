@@ -23,4 +23,4 @@ uv = "0.13.15"                            # make git/analyze (uvx)
 # fastq 1.20.4 (via globby) was published by hand without the provenance 1.20.3 had, so aube refuses it as a trust
 # downgrade. Its gitHead matches the v1.20.4 tag; reviewed in cwchen-twn/project-template#36. Drop the exclude once
 # the pin resolves a fastq with provenance.
-"npm:markdownlint-cli2" = { version = "0.24.2", trust_policy_excludes = ["fastq@1.20.4"] }
+"npm:markdownlint-cli2" = { version = "0.25.0", trust_policy_excludes = ["fastq@1.20.4"] }
