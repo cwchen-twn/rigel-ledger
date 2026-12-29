@@ -4,7 +4,7 @@
   "type": "module",
   "description": "A person's sync runner for every institution RigelLedger syncs, linked to RigelLedger under Settings -> Sync runner",
   "license": "MIT",
-  "packageManager": "bun@1.4.5",
+  "packageManager": "bun@1.5.0",
   "engines": {
     "node": ">=22.18"
   },
@@ -21,13 +21,13 @@
     "@types/mailparser": "3.10.0",
     "@types/node": "24.19.5",
     "@types/pngjs": "6.0.5",
-    "typescript": "7.0.2"
+    "typescript": "7.1.2"
   },
   "dependencies": {
-    "imapflow": "2.12.3",
+    "imapflow": "2.15.2",
     "jpeg-js": "0.4.4",
-    "mailparser": "3.15.4",
-    "node-forge": "1.4.4",
+    "mailparser": "3.15.13",
+    "node-forge": "1.4.5",
     "onnxruntime-web": "1.31.1",
     "pdfjs-dist": "6.5.438",
     "pngjs": "7.0.0",

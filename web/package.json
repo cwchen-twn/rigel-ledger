@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "packageManager": "bun@1.4.5",
+  "packageManager": "bun@1.5.0",
   "scripts": {
     "build:dev": "vite build --mode development",
     "build:watch": "vite build --mode development --watch",
@@ -19,7 +19,7 @@
     "dayjs": "1.11.23",
     "js-big-decimal": "2.2.0",
     "jsqr": "1.4.0",
-    "lucide-solid": "1.91.0",
+    "lucide-solid": "1.96.0",
     "pdfjs-dist": "6.5.438",
     "solid-js": "1.9.21",
     "tailwind-merge": "3.7.3"
@@ -27,8 +27,8 @@
   "devDependencies": {
     "@tailwindcss/vite": "4.3.5",
     "tailwindcss": "4.3.5",
-    "typescript": "7.0.2",
-    "vite": "8.4.2",
+    "typescript": "7.1.2",
+    "vite": "8.4.6",
     "vite-plugin-solid": "2.11.17"
   }
 }
