@@ -7,7 +7,7 @@
 [tools]
 go = "1.27.5"
 bun = "1.5.0"
-node = "24.23.0"                         # runs rigel-sync's TypeScript directly (type stripping)
+node = "24.24.0"                         # runs rigel-sync's TypeScript directly (type stripping)
 
 # The gate (`make lint` / `make audit`) and the dev targets: binaries, so nothing is `go run …@latest`
 "aqua:sqlc-dev/sqlc" = "1.31.1"          # make sqlc; make lint runs `sqlc diff`
