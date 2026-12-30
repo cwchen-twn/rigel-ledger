@@ -1,6 +1,7 @@
-import { Copy, KeyRound, Trash2 } from 'lucide-solid';
+import { Copy, KeyRound, Trash2 } from '@lucide/solid';
 import { createSignal, For, Show } from 'solid-js';
 import { api } from '~/api/client';
+import { LoadBoundary } from '~/components/LoadBoundary';
 import type { SessionInfo } from '~/api/types';
 import { Button } from '~/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '~/components/ui/card';
@@ -73,36 +74,38 @@ export function APITokens(props: { tokens: SessionInfo[]; onChange: () => void }
           </Button>
         </div>
       </CardHeader>
-      <Show when={props.tokens.length}>
-        <CardContent>
-          <Table>
-            <thead>
-              <tr class="border-b">
-                <th class={thClass}>{t('tokens.label')}</th>
-                <th class={thClass}>{t('security.last_used')}</th>
-                <th class={thClass}>{t('tokens.expires')}</th>
-                <th class={thClass}><span class="sr-only">{t('common.actions')}</span></th>
-              </tr>
-            </thead>
-            <tbody>
-              <For each={props.tokens}>
-                {(s) => (
-                  <tr class={trClass}>
-                    <td class={`${tdClass} font-medium`}>{s.label}</td>
-                    <td class={`${tdClass} whitespace-nowrap`}>{s.last_used_at === s.created_at ? t('tokens.never_used') : formatDateTime(s.last_used_at)}</td>
-                    <td class={`${tdClass} whitespace-nowrap`}>{formatDateTime(s.expires_at)}</td>
-                    <td class={`${tdClass} text-right`}>
-                      <Button size="sm" variant="ghost" onClick={() => revoke(s.id)}>
-                        <Trash2 /> {t('tokens.revoke')}
-                      </Button>
-                    </td>
-                  </tr>
-                )}
-              </For>
-            </tbody>
-          </Table>
-        </CardContent>
-      </Show>
+      <LoadBoundary onRetry={props.onChange} fallback={[]}>
+        <Show when={props.tokens.length}>
+          <CardContent>
+            <Table>
+              <thead>
+                <tr class="border-b">
+                  <th class={thClass}>{t('tokens.label')}</th>
+                  <th class={thClass}>{t('security.last_used')}</th>
+                  <th class={thClass}>{t('tokens.expires')}</th>
+                  <th class={thClass}><span class="sr-only">{t('common.actions')}</span></th>
+                </tr>
+              </thead>
+              <tbody>
+                <For each={props.tokens}>
+                  {(s) => (
+                    <tr class={trClass}>
+                      <td class={`${tdClass} font-medium`}>{s.label}</td>
+                      <td class={`${tdClass} whitespace-nowrap`}>{s.last_used_at === s.created_at ? t('tokens.never_used') : formatDateTime(s.last_used_at)}</td>
+                      <td class={`${tdClass} whitespace-nowrap`}>{formatDateTime(s.expires_at)}</td>
+                      <td class={`${tdClass} text-right`}>
+                        <Button size="sm" variant="ghost" onClick={() => revoke(s.id)}>
+                          <Trash2 /> {t('tokens.revoke')}
+                        </Button>
+                      </td>
+                    </tr>
+                  )}
+                </For>
+              </tbody>
+            </Table>
+          </CardContent>
+        </Show>
+      </LoadBoundary>
 
       <Dialog open={open()} onOpenChange={setOpen} title={t('tokens.new')} description={t('tokens.new_hint')}>
         <Show
@@ -110,7 +113,7 @@ export function APITokens(props: { tokens: SessionInfo[]; onChange: () => void }
           fallback={
             <form class="grid gap-4" onSubmit={create}>
               <Field label={t('tokens.label')} hint={t('tokens.label_hint')} error={errors().label}>
-                <Input required maxLength={80} value={label()} onInput={(e) => setLabel(e.currentTarget.value)} />
+                <Input required maxlength={80} value={label()} onInput={(e) => setLabel(e.currentTarget.value)} />
               </Field>
               <Field label={t('tokens.days')} error={errors().days}>
                 <Input type="number" min="1" max="730" value={days()} onInput={(e) => setDays(e.currentTarget.value)} />

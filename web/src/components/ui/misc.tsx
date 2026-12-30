@@ -1,6 +1,7 @@
 // Small presentational pieces styled after shadcn/ui (MIT).
 import { cva, type VariantProps } from 'class-variance-authority';
-import { splitProps, type JSX } from 'solid-js';
+import type { JSX } from '@solidjs/web';
+import { omit } from 'solid-js';
 import { cn } from '~/lib/cn';
 
 const badgeVariants = cva(
@@ -20,8 +21,8 @@ const badgeVariants = cva(
 );
 
 export function Badge(props: JSX.HTMLAttributes<HTMLSpanElement> & VariantProps<typeof badgeVariants>) {
-  const [local, rest] = splitProps(props, ['class', 'variant']);
-  return <span class={cn(badgeVariants({ variant: local.variant }), local.class)} {...rest} />;
+  const rest = omit(props, 'class', 'variant');
+  return <span class={cn(badgeVariants({ variant: props.variant }), props.class)} {...rest} />;
 }
 
 export function Separator(props: { class?: string }) {
@@ -33,10 +34,10 @@ export function Skeleton(props: { class?: string }) {
 }
 
 export function Table(props: JSX.HTMLAttributes<HTMLTableElement>) {
-  const [local, rest] = splitProps(props, ['class']);
+  const rest = omit(props, 'class');
   return (
     <div class="relative w-full overflow-x-auto">
-      <table class={cn('w-full caption-bottom text-sm', local.class)} {...rest} />
+      <table class={cn('w-full caption-bottom text-sm', props.class)} {...rest} />
     </div>
   );
 }

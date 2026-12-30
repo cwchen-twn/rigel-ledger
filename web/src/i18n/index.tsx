@@ -67,14 +67,12 @@ export const I18nProvider: ParentComponent = (props) => {
   };
 
   return (
-    <Ctx.Provider value={{ t, te, fieldErrors, locale, intl: () => intlLocale[locale()], setLocale: set }}>
+    <Ctx value={{ t, te, fieldErrors, locale, intl: () => intlLocale[locale()], setLocale: set }}>
       {props.children}
-    </Ctx.Provider>
+    </Ctx>
   );
 };
 
 export function useI18n(): I18n {
-  const ctx = useContext(Ctx);
-  if (!ctx) throw new Error('useI18n must be used within I18nProvider');
-  return ctx;
+  return useContext(Ctx);
 }

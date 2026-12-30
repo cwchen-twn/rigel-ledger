@@ -1,6 +1,5 @@
-import { Plus, Trash2 } from 'lucide-solid';
-import { batch, createEffect, createMemo, createSignal, For, on, Show } from 'solid-js';
-import { createStore, produce } from 'solid-js/store';
+import { Plus, Trash2 } from '@lucide/solid';
+import { createEffect, createMemo, createSignal, createStore, For, Show, untrack } from 'solid-js';
 import { api } from '~/api/client';
 import type { Account, Attachment, LineInput, Transaction } from '~/api/types';
 import { AccountCombobox } from '~/components/AccountCombobox';
@@ -66,7 +65,7 @@ export function TransactionSheet(props: {
   const { t, te, fieldErrors } = useI18n();
   const { currencies, commodities, commodity, kind, decimals } = useSession();
   const book = useBook();
-  const base = () => book.book()?.base_currency ?? 'USD';
+  const base = () => book.book().base_currency;
 
   const [mode, setMode] = createSignal<'simple' | 'split'>('simple');
   const [date, setDate] = createSignal(today());
@@ -93,47 +92,59 @@ export function TransactionSheet(props: {
   const acct = (id: number | null): Account | undefined => (id ? book.byId().get(id) : undefined);
   const lineCommodity = (l: Line) => acct(l.accountId)?.commodity ?? l.commodity;
 
-  // Reset the form whenever the sheet opens.
+  // All rows at once. A row already there is updated in place: swapping in a
+  // new object that is mostly the same is a spread-copy update to Solid.
+  const replaceLines = (next: Line[]) =>
+    setLines((s) => {
+      next.forEach((l, i) => {
+        if (i < s.length) Object.assign(s[i], l);
+        else s.push(l);
+      });
+      s.length = next.length;
+    });
+
+  // Reset the form whenever the sheet opens: a snapshot, so only `open` is
+  // tracked and a reload under the open sheet keeps what was typed.
   createEffect(
-    on(
-      () => props.open,
-      (open) => {
-        if (!open) return;
-        const tx = props.transaction;
-        batch(() => {
-          setErrors({});
-          setFiles(tx?.attachments ?? []);
-          setQueued([]);
-          setDate(tx?.date ?? today());
-          setPayee(tx?.payee ?? '');
-          setMemo(tx?.memo ?? '');
-          setTags(tx?.tags.join(', ') ?? '');
-          setFrom(null); setTo(null); setCharged(''); setForeign(false); setOrigAmount('');
-          if (tx) {
-            setMode('split');
-            setLines(
-              tx.postings.map((p) => ({
-                key: ++lineKey,
-                accountId: p.account_id,
-                debit: cmp(p.amount, '0') > 0 ? p.amount : '',
-                credit: cmp(p.amount, '0') < 0 ? neg(p.amount) : '',
-                commodity: p.commodity,
-                // Keep the stored base amount for foreign lines, so an edit
-                // does not silently re-rate them.
-                baseOverride: p.commodity !== base() ? abs(p.base_amount) : '',
-                unitCost: p.unit_cost ?? '',
-                cleared: p.status !== 'uncleared',
-                clearedOn: p.cleared_on,
-                memo: p.memo,
-              })),
-            );
-          } else {
-            setMode('simple');
-            setLines([emptyLine(base()), emptyLine(base())]);
-          }
-        });
-      },
-    ),
+    () => (props.open ? untrack(() => ({ tx: props.transaction, base: base() })) : null),
+    (s) => {
+      if (!s) return;
+      const tx = s.tx;
+      setErrors({});
+      setFiles(tx?.attachments ?? []);
+      setQueued([]);
+      setDate(tx?.date ?? today());
+      setPayee(tx?.payee ?? '');
+      setMemo(tx?.memo ?? '');
+      setTags(tx?.tags.join(', ') ?? '');
+      setFrom(null);
+      setTo(null);
+      setCharged('');
+      setForeign(false);
+      setOrigAmount('');
+      if (tx) {
+        setMode('split');
+        replaceLines(
+          tx.postings.map((p) => ({
+            key: ++lineKey,
+            accountId: p.account_id,
+            debit: cmp(p.amount, '0') > 0 ? p.amount : '',
+            credit: cmp(p.amount, '0') < 0 ? neg(p.amount) : '',
+            commodity: p.commodity,
+            // Keep the stored base amount for foreign lines, so an edit
+            // does not silently re-rate them.
+            baseOverride: p.commodity !== s.base ? abs(p.base_amount) : '',
+            unitCost: p.unit_cost ?? '',
+            cleared: p.status !== 'uncleared',
+            clearedOn: p.cleared_on,
+            memo: p.memo,
+          })),
+        );
+      } else {
+        setMode('simple');
+        replaceLines([emptyLine(s.base), emptyLine(s.base)]);
+      }
+    },
   );
 
   // ---- simple mode -> lines ----
@@ -165,7 +176,9 @@ export function TransactionSheet(props: {
   }
 
   const switchToSplit = () => {
-    if (mode() === 'simple' && (from() || to() || charged())) setLines(simpleToLines());
+    if (mode() === 'simple' && (from() || to() || charged())) {
+      replaceLines(simpleToLines());
+    }
     setMode('split');
   };
 
@@ -180,51 +193,78 @@ export function TransactionSheet(props: {
   };
 
   // Fetch the rate for every foreign currency used on the date (for a
-  // security, its quote currency).
-  createEffect(() => {
-    const d = date();
-    const b = base();
-    const needed = new Set(
-      effectiveLines()
-        .map((l) => {
-          const c = lineCommodity(l);
-          return kind(c) === 'security' ? commodity(c)?.quote_currency ?? '' : kind(c) === 'currency' ? c : '';
-        })
-        .filter((c) => c && c !== b),
-    );
-    for (const c of needed) {
-      const key = `${c}|${d}`;
-      if (key in rates()) continue;
-      setRates((r) => ({ ...r, [key]: null }));
-      api
-        .rate(book.id(), c, b, d)
-        .then((res) => setRates((r) => ({ ...r, [key]: res.rate })))
-        .catch(() => undefined);
-    }
-  });
+  // security, its quote currency), once per key. What was asked for is not
+  // reactive: an effect that writes what it reads runs again on itself.
+  const askedRates = new Set<string>();
+  createEffect(
+    () => {
+      const d = date();
+      const b = base();
+      const needed = new Set(
+        effectiveLines()
+          .map((l) => {
+            const c = lineCommodity(l);
+            return kind(c) === 'security' ? commodity(c)?.quote_currency ?? '' : kind(c) === 'currency' ? c : '';
+          })
+          .filter((c) => c && c !== b),
+      );
+      return { id: book.id(), d, b, needed: [...needed] };
+    },
+    {
+      effect: ({ id, d, b, needed }) => {
+        for (const c of needed) {
+          const key = `${c}|${d}`;
+          if (askedRates.has(key)) continue;
+          askedRates.add(key);
+          api
+            .rate(id, c, b, d)
+            .then((res) => {
+              setRates((r) => ({ ...r, [key]: res.rate }));
+            })
+            .catch(() => undefined);
+        }
+      },
+      // A failed load shows where the sheet reads it.
+      error: () => {},
+    },
+  );
 
   const rateFor = (code: string) => rates()[`${code}|${date()}`] ?? null;
 
   // Average cost of what an account holds, for miles spent and shares sold --
   // the same figure the server will use. The edited transaction is excluded.
-  const [costs, setCosts] = createSignal<Record<string, { quantity: string; cost: string } | null>>({});
+  const [costs, setCosts] = createSignal<Record<string, { quantity: string; cost: string }>>({});
   const costKey = (accountId: number) => `${accountId}|${date()}`;
-  createEffect(() => {
-    const d = date();
-    for (const l of effectiveLines()) {
-      const a = acct(l.accountId);
-      const amt = lineAmount(l);
-      if (!a || !amt || cmp(amt, '0') >= 0 || kind(lineCommodity(l)) === 'currency') continue;
-      if (a.class !== 'asset' && a.class !== 'liability') continue;
-      const key = costKey(a.id);
-      if (key in costs()) continue;
-      setCosts((c) => ({ ...c, [key]: null }));
-      api
-        .costBasis(book.id(), a.id, d, props.transaction?.id)
-        .then((cb) => setCosts((c) => ({ ...c, [key]: cb })))
-        .catch(() => undefined);
-    }
-  });
+  const askedCosts = new Set<string>();
+  createEffect(
+    () => {
+      const d = date();
+      const wanted = new Map<string, number>();
+      for (const l of effectiveLines()) {
+        const a = acct(l.accountId);
+        const amt = lineAmount(l);
+        if (!a || !amt || cmp(amt, '0') >= 0 || kind(lineCommodity(l)) === 'currency') continue;
+        if (a.class !== 'asset' && a.class !== 'liability') continue;
+        wanted.set(costKey(a.id), a.id);
+      }
+      return { id: book.id(), d, txn: props.transaction?.id, wanted };
+    },
+    {
+      effect: ({ id, d, txn, wanted }) => {
+        for (const [key, accountId] of wanted) {
+          if (askedCosts.has(key)) continue;
+          askedCosts.add(key);
+          api
+            .costBasis(id, accountId, d, txn)
+            .then((cb) => {
+              setCosts((c) => ({ ...c, [key]: cb }));
+            })
+            .catch(() => undefined);
+        }
+      },
+      error: () => {},
+    },
+  );
 
   /** The line's base amount, or null when it cannot be known (no rate, no override). */
   const lineBase = (l: Line): string | null => {
@@ -264,7 +304,9 @@ export function TransactionSheet(props: {
     const l = lines[i];
     const rest = strip(sub(lineBase(l) ?? '0', imbalance()));
     const pos = cmp(rest, '0') >= 0;
-    setLines(i, { debit: pos && !isZero(rest) ? rest : '', credit: pos ? '' : abs(rest) });
+    setLines((s) => {
+      Object.assign(s[i], { debit: pos && !isZero(rest) ? rest : '', credit: pos ? '' : abs(rest) });
+    });
   };
 
   const activeLines = () => effectiveLines().filter((l) => lineAmount(l) !== null);
@@ -473,7 +515,10 @@ export function TransactionSheet(props: {
               {(line, i) => {
                 const c = () => lineCommodity(line);
                 const isForeign = () => c() !== base() && lineAmount(line) !== null;
-                const set = <K extends keyof Line>(k: K, v: Line[K]) => setLines(i(), k, v);
+                const set = <K extends keyof Line>(k: K, v: Line[K]) =>
+                  setLines((s) => {
+                    s[i()][k] = v;
+                  });
                 return (
                   <div class="grid gap-2 rounded-lg border p-2 sm:border-0 sm:p-0">
                     <div class="grid grid-cols-2 gap-2 sm:grid-cols-[1fr_7rem_7rem_5rem]">
@@ -530,7 +575,11 @@ export function TransactionSheet(props: {
                       />
                       <Show when={lines.length > 2}>
                         <button type="button" aria-label={t('common.remove')} class="hover:text-destructive"
-                          onClick={() => setLines(produce((ls) => ls.splice(i(), 1)))}>
+                          onClick={() =>
+                            setLines((s) => {
+                              s.splice(i(), 1);
+                            })
+                          }>
                           <Trash2 class="size-4" />
                         </button>
                       </Show>
@@ -539,7 +588,11 @@ export function TransactionSheet(props: {
                 );
               }}
             </For>
-            <Button variant="outline" size="sm" class="w-fit" onClick={() => setLines(lines.length, emptyLine(base()))}>
+            <Button variant="outline" size="sm" class="w-fit" onClick={() =>
+                setLines((s) => {
+                  s.push(emptyLine(base()));
+                })
+              }>
               <Plus /> {t('transactions.add_line')}
             </Button>
           </div>

@@ -1,7 +1,6 @@
 import { useNavigate } from '@solidjs/router';
-import { Check } from 'lucide-solid';
-import { createEffect, createSignal, For, Match, Show, Switch } from 'solid-js';
-import { createStore } from 'solid-js/store';
+import { Check } from '@lucide/solid';
+import { createEffect, createSignal, createStore, For, Match, Show, snapshot, Switch, untrack } from 'solid-js';
 import { api } from '~/api/client';
 import type { Profile } from '~/api/types';
 import { AuthCard } from '~/components/AuthCard';
@@ -29,15 +28,20 @@ export default function Welcome() {
   // Start from the stored values (the language may have been chosen by
   // whoever created the account), but offer the browser's time zone while the
   // account still has UTC.
+  const initial = untrack(u);
   const [profile, setProfile] = createStore<Profile>({
-    username: u().username,
-    display_name: u().display_name,
-    language: u().language,
-    display_currency: u().display_currency,
-    timezone: u().timezone === 'UTC' ? (browserTimeZone() ?? 'UTC') : u().timezone,
-    date_format: u().date_format,
-    theme: u().theme,
+    username: initial.username,
+    display_name: initial.display_name,
+    language: initial.language,
+    display_currency: initial.display_currency,
+    timezone: initial.timezone === 'UTC' ? (browserTimeZone() ?? 'UTC') : initial.timezone,
+    date_format: initial.date_format,
+    theme: initial.theme,
   });
+  const set = <K extends keyof Profile>(key: K, value: Profile[K]) =>
+    setProfile((s) => {
+      s[key] = value;
+    });
   const [password, setPassword] = createSignal('');
   const [confirm, setConfirm] = createSignal('');
   const [step, setStep] = createSignal<Step>('account');
@@ -46,7 +50,12 @@ export default function Welcome() {
   const [busy, setBusy] = createSignal(false);
 
   // Show the wizard in the language being chosen.
-  createEffect(() => setLocale(profile.language));
+  createEffect(
+    () => profile.language,
+    (l) => {
+      setLocale(l);
+    },
+  );
 
   const accountReady = () =>
     u().email_verified && profile.username.trim() !== '' &&
@@ -72,7 +81,7 @@ export default function Welcome() {
   const finish = async () => {
     setBusy(true);
     try {
-      const done = await api.onboarding({ ...profile, new_password: u().password_must_change ? password() : undefined });
+      const done = await api.onboarding({ ...snapshot(profile), new_password: u().password_must_change ? password() : undefined });
       setUser(done);
       setLocale(done.language);
       navigate('/', { replace: true });
@@ -127,14 +136,14 @@ export default function Welcome() {
               <div class="grid gap-4 sm:grid-cols-2">
                 <p class="text-sm text-muted-foreground sm:col-span-2">{t('welcome.password_intro')}</p>
                 <Field label={t('settings.new_password')} error={errors().new_password}>
-                  <Input type="password" autocomplete="new-password" minLength={8} required value={password()} onInput={(e) => setPassword(e.currentTarget.value)} />
+                  <Input type="password" autocomplete="new-password" minlength={8} required value={password()} onInput={(e) => setPassword(e.currentTarget.value)} />
                 </Field>
                 <Field label={t('welcome.confirm_password')} error={errors().confirm_password}>
-                  <Input type="password" autocomplete="new-password" minLength={8} required value={confirm()} onInput={(e) => setConfirm(e.currentTarget.value)} />
+                  <Input type="password" autocomplete="new-password" minlength={8} required value={confirm()} onInput={(e) => setConfirm(e.currentTarget.value)} />
                 </Field>
               </div>
             </Show>
-            <ProfileFields profile={profile} set={setProfile} errors={errors()} only={['username']} class="grid gap-4" />
+            <ProfileFields profile={profile} set={set} errors={errors()} only={['username']} class="grid gap-4" />
             <div class="grid gap-2">
               <p class="text-sm text-muted-foreground">{t('welcome.email_intro')}</p>
               <EmailVerification user={u()} needsPassword={false} onChange={setUser} onPending={refresh} />
@@ -145,12 +154,12 @@ export default function Welcome() {
           </div>
         </Match>
         <Match when={step() === 'profile'}>
-          <ProfileFields profile={profile} set={setProfile} errors={errors()} only={['display_name']} class="grid gap-4" />
+          <ProfileFields profile={profile} set={set} errors={errors()} only={['display_name']} class="grid gap-4" />
         </Match>
         <Match when={step() === 'preferences'}>
           <ProfileFields
             profile={profile}
-            set={setProfile}
+            set={set}
             errors={errors()}
             only={['language', 'display_currency', 'timezone', 'date_format', 'theme']}
           />

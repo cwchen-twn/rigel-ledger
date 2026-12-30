@@ -1,4 +1,4 @@
-import { createSignal, Show } from 'solid-js';
+import { createSignal, Show, untrack } from 'solid-js';
 import { api } from '~/api/client';
 import type { User } from '~/api/types';
 import { Button } from '~/components/ui/button';
@@ -20,10 +20,12 @@ export function EmailVerification(props: {
   onPending?: () => void;
 }) {
   const { t, te, fieldErrors } = useI18n();
-  const [email, setEmail] = createSignal(props.user.pending_email || props.user.email);
+  // The starting values only: a reload of the user must not undo what is typed.
+  const initial = untrack(() => ({ pending: props.user.pending_email, email: props.user.email }));
+  const [email, setEmail] = createSignal(initial.pending || initial.email);
   const [password, setPassword] = createSignal('');
   const [code, setCode] = createSignal('');
-  const [sentTo, setSentTo] = createSignal(props.user.pending_email ?? '');
+  const [sentTo, setSentTo] = createSignal(initial.pending ?? '');
   const [errors, setErrors] = createSignal<Record<string, string>>({});
   const [busy, setBusy] = createSignal(false);
 
@@ -109,7 +111,7 @@ export function EmailVerification(props: {
                 inputmode="numeric"
                 autocomplete="one-time-code"
                 pattern="[0-9]{6}"
-                maxLength={6}
+                maxlength={6}
                 required
                 class="w-36 font-mono tracking-widest"
                 value={code()}

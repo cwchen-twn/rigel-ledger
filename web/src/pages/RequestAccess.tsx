@@ -43,7 +43,7 @@ export default function RequestAccess() {
             <Input type="email" autocomplete="email" required value={email()} onInput={(e) => setEmail(e.currentTarget.value)} />
           </Field>
           <Field label={<>{t('request.message')} <span class="text-muted-foreground">({t('common.optional')})</span></>}>
-            <Textarea rows={3} maxLength={1000} value={message()} onInput={(e) => setMessage(e.currentTarget.value)} />
+            <Textarea rows={3} maxlength={1000} value={message()} onInput={(e) => setMessage(e.currentTarget.value)} />
           </Field>
           <Show when={error() && Object.keys(errors()).length === 0}>
             <p role="alert" class="text-sm text-destructive">{error()}</p>

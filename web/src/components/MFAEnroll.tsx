@@ -1,5 +1,6 @@
-import { Copy, Download, KeyRound, Mail, Smartphone } from 'lucide-solid';
-import { createSignal, For, Show, type JSX } from 'solid-js';
+import { Copy, Download, KeyRound, Mail, Smartphone } from '@lucide/solid';
+import type { JSX } from '@solidjs/web';
+import { createSignal, For, Show } from 'solid-js';
 import { api } from '~/api/client';
 import type { Enrolled, TOTPSetup } from '~/api/types';
 import { Button } from '~/components/ui/button';
@@ -99,7 +100,7 @@ export function TOTPEnroll(props: { onDone: Done }) {
             </p>
             <div class="flex flex-wrap items-end gap-2">
               <Field label={t('email.code')}>
-                <Input inputmode="numeric" autocomplete="one-time-code" maxLength={6} required class="w-36 font-mono tracking-widest"
+                <Input inputmode="numeric" autocomplete="one-time-code" maxlength={6} required class="w-36 font-mono tracking-widest"
                   value={code()} onInput={(e) => setCode(e.currentTarget.value.replace(/\D/g, ''))} />
               </Field>
               <Button type="submit" disabled={busy() || code().length !== 6}>{t('email.verify')}</Button>
@@ -132,7 +133,7 @@ export function EmailEnroll(props: { onDone: Done; email: string }) {
           }}
         >
           <Field label={t('email.code')}>
-            <Input inputmode="numeric" autocomplete="one-time-code" maxLength={6} required class="w-36 font-mono tracking-widest"
+            <Input inputmode="numeric" autocomplete="one-time-code" maxlength={6} required class="w-36 font-mono tracking-widest"
               value={code()} onInput={(e) => setCode(e.currentTarget.value.replace(/\D/g, ''))} />
           </Field>
           <Button type="submit" disabled={busy() || code().length !== 6}>{t('email.verify')}</Button>
@@ -164,7 +165,7 @@ export function PasskeyEnroll(props: { onDone: Done }) {
           }}
         >
           <Field label={t('mfa.passkey_name')}>
-            <Input placeholder={t('mfa.passkey_name_placeholder')} maxLength={60} value={name()} onInput={(e) => setName(e.currentTarget.value)} />
+            <Input placeholder={t('mfa.passkey_name_placeholder')} maxlength={60} value={name()} onInput={(e) => setName(e.currentTarget.value)} />
           </Field>
           <Button type="submit" disabled={busy()}><KeyRound /> {t('mfa.add_passkey')}</Button>
         </form>

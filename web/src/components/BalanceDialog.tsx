@@ -7,7 +7,7 @@
  * a drift line, the stated balance is already known and only the booking is
  * left.
  */
-import { batch, createEffect, createMemo, createSignal, on, Show } from 'solid-js';
+import { createEffect, createMemo, createSignal, Show, untrack } from 'solid-js';
 import { api } from '~/api/client';
 import type { Account, Balance } from '~/api/types';
 import { AccountCombobox } from '~/components/AccountCombobox';
@@ -44,22 +44,23 @@ export function BalanceDialog(props: {
   const natural = (x: string) => (props.account ? naturalAmount(x, props.account.class) : x);
   const diff = createMemo(() => (result() ? sub(result()!.asserted, result()!.booked) : '0'));
   const moneyOnly = () => kind(cur()) === 'currency';
-  const keyed = (key: string) => book.accounts()?.find((a) => a.template_key === key)?.id ?? null;
+  const keyed = (key: string) => book.accounts().find((a) => a.template_key === key)?.id ?? null;
 
+  // A snapshot at opening: only `open` is tracked, so nothing that is loaded
+  // again while the dialog is up (onDone refetches) resets it.
   createEffect(
-    on(
-      () => props.open,
-      (open) => {
-        if (!open) return;
-        batch(() => {
-          setErrors({});
-          setAmount('');
-          setDate(props.known?.date ?? today());
-          setResult(props.known ? { asserted: props.known.asserted, booked: props.known.booked } : null);
-          setCounter(keyed(props.account?.is_cash ? 'other_expense' : 'opening_balances'));
-        });
-      },
-    ),
+    () =>
+      props.open
+        ? untrack(() => ({ known: props.known, counter: keyed(props.account?.is_cash ? 'other_expense' : 'opening_balances') }))
+        : null,
+    (s) => {
+      if (!s) return;
+      setErrors({});
+      setAmount('');
+      setDate(s.known?.date ?? today());
+      setResult(s.known ? { asserted: s.known.asserted, booked: s.known.booked } : null);
+      setCounter(s.counter);
+    },
   );
 
   const compare = async (e: Event) => {

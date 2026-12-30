@@ -1,5 +1,6 @@
-import { LogOut } from 'lucide-solid';
-import { createEffect, createResource, createSignal, For, on, Show } from 'solid-js';
+import { LogOut } from '@lucide/solid';
+import { createEffect, createMemo, createSignal, For, Show } from 'solid-js';
+import { FieldBoundary, LoadBoundary } from '~/components/LoadBoundary';
 import { api } from '~/api/client';
 import type { Language, Theme } from '~/api/types';
 import { PageHeader } from '~/components/AppShell';
@@ -17,13 +18,16 @@ import { commodityOptions, timeZoneOptions } from '~/lib/options';
 import { Badge, Table, tdClass, thClass, trClass } from '~/components/ui/misc';
 import { toast } from '~/components/ui/toast';
 import { useI18n } from '~/i18n';
+import { createAmbient } from '~/lib/ambient';
+import { keepRows, retry } from '~/lib/reload';
 import { formatDate, formatDateTime, today } from '~/lib/dates';
 import { useSession } from '~/stores/session';
 
 export default function UserSettings() {
   const { t, te, fieldErrors } = useI18n();
-  const { user, currencies, saveSettings, setUser: mutateUser, refresh, logout } = useSession();
-  const [books] = createResource(() => api.books());
+  const { user, currencies, refetchCommodities, saveSettings, setUser: mutateUser, refresh, logout } = useSession();
+  // Decorates one select of the form, which must not wait for it.
+  const [books] = createAmbient(() => api.books());
 
   const [displayName, setDisplayName] = createSignal('');
   const [language, setLanguage] = createSignal<Language>('en');
@@ -35,16 +39,20 @@ export default function UserSettings() {
   const [errors, setErrors] = createSignal<Record<string, string>>({});
   const [busy, setBusy] = createSignal(false);
 
-  createEffect(on(user, (u) => {
-    if (!u) return;
-    setDisplayName(u.display_name);
-    setLanguage(u.language);
-    setDisplayCurrency(u.display_currency);
-    setTimezone(u.timezone);
-    setDateFormat(u.date_format);
-    setTheme(u.theme);
-    setDefaultBook(u.default_book_id);
-  }, { defer: false }));
+  createEffect(() => user(), {
+    effect: (u) => {
+      if (!u) return;
+      setDisplayName(u.display_name);
+      setLanguage(u.language);
+      setDisplayCurrency(u.display_currency);
+      setTimezone(u.timezone);
+      setDateFormat(u.date_format);
+      setTheme(u.theme);
+      setDefaultBook(u.default_book_id);
+    },
+    // A failed /api/me shows in the guard above.
+    error: () => {},
+  });
 
   const save = async (e: Event) => {
     e.preventDefault();
@@ -69,10 +77,12 @@ export default function UserSettings() {
   const [username, setUsername] = createSignal('');
   const [idPassword, setIdPassword] = createSignal('');
   const [idErrors, setIdErrors] = createSignal<Record<string, string>>({});
-  createEffect(on(user, (u) => {
-    if (!u) return;
-    setUsername(u.username);
-  }, { defer: false }));
+  createEffect(() => user(), {
+    effect: (u) => {
+      if (u) setUsername(u.username);
+    },
+    error: () => {},
+  });
   const saveIdentity = async (e: Event) => {
     e.preventDefault();
     try {
@@ -105,8 +115,9 @@ export default function UserSettings() {
   };
 
   // ---- security: sessions and sign-in history ----
-  const [sessions, { refetch: refetchSessions }] = createResource(() => api.sessions());
-  const [events] = createResource(() => api.myEvents());
+  const sessions = createMemo(keepRows(() => api.sessions()));
+  const events = createMemo(keepRows(() => api.myEvents()));
+  const refetchSessions = retry(sessions);
   const revoke = async (id: number, current: boolean) => {
     if (current) {
       await logout();
@@ -138,7 +149,9 @@ export default function UserSettings() {
                 </Select>
               </Field>
               <Field label={t('settings.display_currency')} hint={t('settings.display_currency_hint')} error={errors().display_currency}>
-                <SearchSelect options={commodityOptions(currencies())} value={displayCurrency()} onChange={setDisplayCurrency} />
+                <FieldBoundary onRetry={refetchCommodities}>
+                  <SearchSelect options={commodityOptions(currencies())} value={displayCurrency()} onChange={setDisplayCurrency} />
+                </FieldBoundary>
               </Field>
               <Field label={t('settings.timezone')} error={errors().timezone}>
                 <SearchSelect options={timeZoneOptions(timeZones())} value={timezone()} onChange={setTimezone} />
@@ -201,7 +214,7 @@ export default function UserSettings() {
                 <Input type="password" autocomplete="current-password" required value={current()} onInput={(e) => setCurrent(e.currentTarget.value)} />
               </Field>
               <Field label={t('settings.new_password')} error={pwErrors().new_password}>
-                <Input type="password" autocomplete="new-password" required minLength={8} value={next()} onInput={(e) => setNext(e.currentTarget.value)} />
+                <Input type="password" autocomplete="new-password" required minlength={8} value={next()} onInput={(e) => setNext(e.currentTarget.value)} />
               </Field>
               <div class="sm:col-span-2">
                 <Button type="submit" variant="outline">{t('settings.change_password')}</Button>
@@ -218,46 +231,50 @@ export default function UserSettings() {
             <CardDescription>{t('security.sessions_hint')}</CardDescription>
           </CardHeader>
           <CardContent>
-            <Table>
-              <thead>
-                <tr class="border-b">
-                  <th class={thClass}>{t('security.device')}</th>
-                  <th class={thClass}>{t('security.ip')}</th>
-                  <th class={thClass}>{t('security.last_used')}</th>
-                  <th class={thClass}><span class="sr-only">{t('common.actions')}</span></th>
-                </tr>
-              </thead>
-              <tbody>
-                <For each={(sessions() ?? []).filter((s) => s.kind !== 'token' && s.kind !== 'runner')}>
-                  {(s) => (
-                    <tr class={trClass}>
-                      <td class={`${tdClass} max-w-sm`}>
-                        <div class="truncate text-xs" title={s.user_agent}>{s.user_agent || s.kind}</div>
-                        <Show when={s.current}><Badge class="mt-1">{t('security.this_device')}</Badge></Show>
-                      </td>
-                      <td class={`${tdClass} font-mono text-xs`}>{s.ip || '—'}</td>
-                      <td class={`${tdClass} whitespace-nowrap`}>{formatDateTime(s.last_used_at)}</td>
-                      <td class={`${tdClass} text-right`}>
-                        <Button size="sm" variant="ghost" onClick={() => revoke(s.id, s.current)}>
-                          <LogOut /> {t('security.sign_out')}
-                        </Button>
-                      </td>
-                    </tr>
-                  )}
-                </For>
-              </tbody>
-            </Table>
+            <LoadBoundary onRetry={retry(sessions)}>
+              <Table>
+                <thead>
+                  <tr class="border-b">
+                    <th class={thClass}>{t('security.device')}</th>
+                    <th class={thClass}>{t('security.ip')}</th>
+                    <th class={thClass}>{t('security.last_used')}</th>
+                    <th class={thClass}><span class="sr-only">{t('common.actions')}</span></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <For each={sessions().filter((s) => s.kind !== 'token' && s.kind !== 'runner')}>
+                    {(s) => (
+                      <tr class={trClass}>
+                        <td class={`${tdClass} max-w-sm`}>
+                          <div class="truncate text-xs" title={s.user_agent}>{s.user_agent || s.kind}</div>
+                          <Show when={s.current}><Badge class="mt-1">{t('security.this_device')}</Badge></Show>
+                        </td>
+                        <td class={`${tdClass} font-mono text-xs`}>{s.ip || '—'}</td>
+                        <td class={`${tdClass} whitespace-nowrap`}>{formatDateTime(s.last_used_at)}</td>
+                        <td class={`${tdClass} text-right`}>
+                          <Button size="sm" variant="ghost" onClick={() => revoke(s.id, s.current)}>
+                            <LogOut /> {t('security.sign_out')}
+                          </Button>
+                        </td>
+                      </tr>
+                    )}
+                  </For>
+                </tbody>
+              </Table>
+            </LoadBoundary>
           </CardContent>
         </Card>
 
         <SyncRunner />
 
-        <APITokens tokens={(sessions() ?? []).filter((s) => s.kind === 'token')} onChange={refetchSessions} />
+        <APITokens tokens={sessions().filter((s) => s.kind === 'token')} onChange={refetchSessions} />
 
         <Card>
           <CardHeader><CardTitle>{t('security.history')}</CardTitle></CardHeader>
           <CardContent>
-            <EventList events={events() ?? []} />
+            <LoadBoundary onRetry={retry(events)}>
+              <EventList events={events()} />
+            </LoadBoundary>
           </CardContent>
         </Card>
       </div>

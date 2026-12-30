@@ -1,6 +1,5 @@
-import { Send } from 'lucide-solid';
-import { createMemo, createSignal, For, Show } from 'solid-js';
-import { createStore, unwrap } from 'solid-js/store';
+import { Send } from '@lucide/solid';
+import { createMemo, createSignal, createStore, For, Show, snapshot, untrack } from 'solid-js';
 import { api } from '~/api/client';
 import type { MailDriver, MailSettingsInput, SmtpSecurity, SystemSettings } from '~/api/types';
 import { Button } from '~/components/ui/button';
@@ -20,10 +19,15 @@ export function MailSettings(props: { settings: SystemSettings; onSaved: (s: Sys
     mail_driver: s.mail_driver, smtp_host: s.smtp_host, smtp_port: s.smtp_port, smtp_security: s.smtp_security,
     smtp_user: s.smtp_user, smtp_password: '', clear_smtp_password: false, mail_from: s.mail_from, mail_from_name: s.mail_from_name,
   });
-  const s = props.settings;
+  // The form starts from the row once; a save returns what to show after.
+  const s = untrack(() => props.settings);
   const [form, setForm] = createStore<MailSettingsInput>(fromSettings(s));
   // What the server has. The test mail always uses this, never the form.
   const [saved, setSaved] = createSignal<MailSettingsInput>(fromSettings(s));
+  const set = <K extends keyof MailSettingsInput>(key: K, value: MailSettingsInput[K]) =>
+    setForm((f) => {
+      f[key] = value;
+    });
   const dirty = createMemo(() => {
     const a = saved();
     return (
@@ -40,10 +44,13 @@ export function MailSettings(props: { settings: SystemSettings; onSaved: (s: Sys
   const persist = async (quiet = false): Promise<boolean> => {
     setBusy(true);
     try {
-      const out = await api.admin.updateMail(structuredClone(unwrap(form)));
+      const out = await api.admin.updateMail(snapshot(form));
       props.onSaved(out);
       setPasswordSet(out.smtp_password_set);
-      setForm({ smtp_password: '', clear_smtp_password: false });
+      setForm((f) => {
+        f.smtp_password = '';
+        f.clear_smtp_password = false;
+      });
       setSaved(fromSettings(out));
       setErrors({});
       if (!quiet) toast.success(t('common.saved'));
@@ -90,26 +97,26 @@ export function MailSettings(props: { settings: SystemSettings; onSaved: (s: Sys
         </CardHeader>
         <CardContent class="grid gap-4 sm:grid-cols-2">
           <Field label={t('admin.mail_driver')} error={errors().mail_driver} class="sm:col-span-2">
-            <Select value={form.mail_driver} onChange={(e) => setForm('mail_driver', e.currentTarget.value as MailDriver)}>
+            <Select value={form.mail_driver} onChange={(e) => set('mail_driver', e.currentTarget.value as MailDriver)}>
               <For each={DRIVERS}>{(d) => <option value={d}>{t(`admin.mail_driver_${d}`)}</option>}</For>
             </Select>
           </Field>
           <Show when={smtp()}>
             <Field label={t('admin.smtp_host')} error={errors().smtp_host}>
-              <Input required value={form.smtp_host} placeholder="smtp.purelymail.com" onInput={(e) => setForm('smtp_host', e.currentTarget.value)} />
+              <Input required value={form.smtp_host} placeholder="smtp.purelymail.com" onInput={(e) => set('smtp_host', e.currentTarget.value)} />
             </Field>
             <div class="grid grid-cols-2 gap-4">
               <Field label={t('admin.smtp_port')} error={errors().smtp_port}>
-                <Input type="number" min="1" max="65535" value={form.smtp_port} onInput={(e) => setForm('smtp_port', Number(e.currentTarget.value))} />
+                <Input type="number" min="1" max="65535" value={form.smtp_port} onInput={(e) => set('smtp_port', Number(e.currentTarget.value))} />
               </Field>
               <Field label={t('admin.smtp_security')} error={errors().smtp_security}>
-                <Select value={form.smtp_security} onChange={(e) => setForm('smtp_security', e.currentTarget.value as SmtpSecurity)}>
+                <Select value={form.smtp_security} onChange={(e) => set('smtp_security', e.currentTarget.value as SmtpSecurity)}>
                   <For each={SECURITY}>{(x) => <option value={x}>{t(`admin.smtp_security_${x}`)}</option>}</For>
                 </Select>
               </Field>
             </div>
             <Field label={t('admin.smtp_user')} error={errors().smtp_user}>
-              <Input autocomplete="off" value={form.smtp_user} onInput={(e) => setForm('smtp_user', e.currentTarget.value)} />
+              <Input autocomplete="off" value={form.smtp_user} onInput={(e) => set('smtp_user', e.currentTarget.value)} />
             </Field>
             <Field
               label={
@@ -126,7 +133,7 @@ export function MailSettings(props: { settings: SystemSettings; onSaved: (s: Sys
                 autocomplete="new-password"
                 disabled={form.clear_smtp_password}
                 value={form.smtp_password ?? ''}
-                onInput={(e) => setForm('smtp_password', e.currentTarget.value)}
+                onInput={(e) => set('smtp_password', e.currentTarget.value)}
               />
             </Field>
             <Show when={passwordSet()}>
@@ -134,15 +141,15 @@ export function MailSettings(props: { settings: SystemSettings; onSaved: (s: Sys
                 class="sm:col-span-2"
                 label={t('admin.clear_password')}
                 checked={form.clear_smtp_password}
-                onChange={(e) => setForm('clear_smtp_password', e.currentTarget.checked)}
+                onChange={(e) => set('clear_smtp_password', e.currentTarget.checked)}
               />
             </Show>
           </Show>
           <Field label={t('admin.mail_from')} error={errors().mail_from}>
-            <Input type="email" required={smtp()} value={form.mail_from} onInput={(e) => setForm('mail_from', e.currentTarget.value)} />
+            <Input type="email" required={smtp()} value={form.mail_from} onInput={(e) => set('mail_from', e.currentTarget.value)} />
           </Field>
           <Field label={t('admin.mail_from_name')}>
-            <Input value={form.mail_from_name} onInput={(e) => setForm('mail_from_name', e.currentTarget.value)} />
+            <Input value={form.mail_from_name} onInput={(e) => set('mail_from_name', e.currentTarget.value)} />
           </Field>
         </CardContent>
       </Card>

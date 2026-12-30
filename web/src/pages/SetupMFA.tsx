@@ -1,12 +1,14 @@
 import { useNavigate } from '@solidjs/router';
-import { createResource, createSignal, Show } from 'solid-js';
+import { createMemo, createSignal, Show } from 'solid-js';
 import { api } from '~/api/client';
 import type { Enrolled } from '~/api/types';
 import { AuthCard } from '~/components/AuthCard';
+import { LoadBoundary } from '~/components/LoadBoundary';
 import { EmailEnroll, PasskeyEnroll, RecoveryCodes, TOTPEnroll } from '~/components/MFAEnroll';
 import { Button } from '~/components/ui/button';
 import { Checkbox } from '~/components/ui/input';
 import { useI18n } from '~/i18n';
+import { retry } from '~/lib/reload';
 import { useSession } from '~/stores/session';
 
 /**
@@ -18,10 +20,10 @@ export default function SetupMFA() {
   const { t } = useI18n();
   const { user, refresh, logout } = useSession();
   const navigate = useNavigate();
-  const [status] = createResource(() => api.mfa.status());
+  const status = createMemo(() => api.mfa.status());
   const [codes, setCodes] = createSignal<string[] | null>(null);
   const [saved, setSaved] = createSignal(false);
-  const allowed = (m: string) => status()?.allowed.includes(m as never) ?? false;
+  const allowed = (m: string) => status().allowed.includes(m as never);
 
   const done = (e: Enrolled) => {
     if (e.recovery_codes?.length) {
@@ -47,11 +49,13 @@ export default function SetupMFA() {
       <Show
         when={codes()}
         fallback={
-          <div class="grid gap-6">
-            <Show when={allowed('passkey')}><PasskeyEnroll onDone={done} /></Show>
-            <Show when={allowed('totp')}><TOTPEnroll onDone={done} /></Show>
-            <Show when={allowed('email') && user()?.email_verified}><EmailEnroll onDone={done} email={user()?.email ?? ''} /></Show>
-          </div>
+          <LoadBoundary onRetry={retry(status)}>
+            <div class="grid gap-6">
+              <Show when={allowed('passkey')}><PasskeyEnroll onDone={done} /></Show>
+              <Show when={allowed('totp')}><TOTPEnroll onDone={done} /></Show>
+              <Show when={allowed('email') && user()?.email_verified}><EmailEnroll onDone={done} email={user()?.email ?? ''} /></Show>
+            </div>
+          </LoadBoundary>
         }
       >
         {(c) => (

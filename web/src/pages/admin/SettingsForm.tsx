@@ -1,5 +1,4 @@
-import { createSignal, For, Show } from 'solid-js';
-import { createStore, unwrap } from 'solid-js/store';
+import { createSignal, createStore, For, Show, snapshot, untrack } from 'solid-js';
 import { api } from '~/api/client';
 import type { MfaMethod, Profile, Registration, SystemSettings, SystemSettingsInput } from '~/api/types';
 import { ProfileFields } from '~/components/ProfileFields';
@@ -31,7 +30,11 @@ function input(s: SystemSettings): SystemSettingsInput {
  */
 export function SettingsForm(props: { settings: SystemSettings; section: 'access' | 'defaults'; onSaved: (s: SystemSettings) => void }) {
   const { t, te, fieldErrors } = useI18n();
-  const [form, setForm] = createStore<SystemSettingsInput>(input(props.settings));
+  const [form, setForm] = createStore<SystemSettingsInput>(untrack(() => input(props.settings)));
+  const set = <K extends keyof SystemSettingsInput>(key: K, value: SystemSettingsInput[K]) =>
+    setForm((f) => {
+      f[key] = value;
+    });
   const [errors, setErrors] = createSignal<Record<string, string>>({});
   const [busy, setBusy] = createSignal(false);
 
@@ -40,9 +43,8 @@ export function SettingsForm(props: { settings: SystemSettings; section: 'access
     username: '', display_name: '', language: form.default_language, display_currency: form.default_display_currency,
     timezone: form.default_timezone, date_format: form.default_date_format, theme: form.default_theme,
   });
-  const setProfile = ((key: keyof Profile, value: string) => {
-    setForm(`default_${key}` as keyof SystemSettingsInput, value as never);
-  }) as unknown as Parameters<typeof ProfileFields>[0]['set'];
+  const setProfile = <K extends keyof Profile>(key: K, value: Profile[K]) =>
+    set(`default_${key}` as keyof SystemSettingsInput, value as never);
   const defaultErrors = () => {
     const out: Record<string, string> = {};
     for (const [k, v] of Object.entries(errors())) if (k.startsWith('default_')) out[k.slice(8)] = v;
@@ -53,7 +55,7 @@ export function SettingsForm(props: { settings: SystemSettings; section: 'access
     e.preventDefault();
     setBusy(true);
     try {
-      const s = await api.admin.updateSettings(structuredClone(unwrap(form)));
+      const s = await api.admin.updateSettings(snapshot(form));
       props.onSaved(s);
       setErrors({});
       toast.success(t('common.saved'));
@@ -66,7 +68,9 @@ export function SettingsForm(props: { settings: SystemSettings; section: 'access
   };
 
   const toggleMethod = (m: MfaMethod, on: boolean) =>
-    setForm('mfa_methods', (ms) => (on ? [...new Set([...ms, m])] : ms.filter((x) => x !== m)));
+    setForm((f) => {
+      f.mfa_methods = on ? [...new Set([...f.mfa_methods, m])] : f.mfa_methods.filter((x) => x !== m);
+    });
   const num = (v: string) => (v === '' ? 0 : Number(v));
 
   return (
@@ -82,7 +86,7 @@ export function SettingsForm(props: { settings: SystemSettings; section: 'access
               <For each={REGISTRATION}>
                 {(r) => (
                   <label class="flex items-start gap-3 rounded-lg border p-3 has-checked:border-primary has-checked:bg-accent/40">
-                    <input type="radio" name="registration" class="mt-1 accent-primary" checked={form.registration === r} onChange={() => setForm('registration', r)} />
+                    <input type="radio" name="registration" class="mt-1 accent-primary" checked={form.registration === r} onChange={() => set('registration', r)} />
                     <span class="grid gap-0.5">
                       <span class="text-sm font-medium">{t(`admin.registration_${r}`)}</span>
                       <span class="text-xs text-muted-foreground">{t(`admin.registration_${r}_hint`)}</span>
@@ -91,7 +95,7 @@ export function SettingsForm(props: { settings: SystemSettings; section: 'access
                 )}
               </For>
               <Field label={t('admin.invite_ttl_days')} error={errors().invite_ttl_seconds} class="max-w-64">
-                <Input type="number" min="1" step="1" value={Math.round(form.invite_ttl_seconds / DAY)} onInput={(e) => setForm('invite_ttl_seconds', num(e.currentTarget.value) * DAY)} />
+                <Input type="number" min="1" step="1" value={Math.round(form.invite_ttl_seconds / DAY)} onInput={(e) => set('invite_ttl_seconds', num(e.currentTarget.value) * DAY)} />
               </Field>
             </fieldset>
           </CardContent>
@@ -103,7 +107,7 @@ export function SettingsForm(props: { settings: SystemSettings; section: 'access
             <CardDescription>{t('admin.mfa_hint')}</CardDescription>
           </CardHeader>
           <CardContent class="grid gap-4">
-            <Checkbox label={t('admin.mfa_required')} checked={form.mfa_required} onChange={(e) => setForm('mfa_required', e.currentTarget.checked)} />
+            <Checkbox label={t('admin.mfa_required')} checked={form.mfa_required} onChange={(e) => set('mfa_required', e.currentTarget.checked)} />
             <div class="grid gap-2">
               <span class="text-sm font-medium">{t('admin.mfa_methods')}</span>
               <div class="flex flex-wrap gap-4">
@@ -128,20 +132,20 @@ export function SettingsForm(props: { settings: SystemSettings; section: 'access
               <Input
                 type="number" min="1" step="1"
                 value={form.session_ttl_seconds == null ? '' : Math.round(form.session_ttl_seconds / DAY)}
-                onInput={(e) => setForm('session_ttl_seconds', e.currentTarget.value === '' ? null : num(e.currentTarget.value) * DAY)}
+                onInput={(e) => set('session_ttl_seconds', e.currentTarget.value === '' ? null : num(e.currentTarget.value) * DAY)}
               />
             </Field>
             <Field label={t('admin.login_window_minutes')} error={errors().login_window_seconds}>
-              <Input type="number" min="1" step="1" value={Math.round(form.login_window_seconds / 60)} onInput={(e) => setForm('login_window_seconds', num(e.currentTarget.value) * 60)} />
+              <Input type="number" min="1" step="1" value={Math.round(form.login_window_seconds / 60)} onInput={(e) => set('login_window_seconds', num(e.currentTarget.value) * 60)} />
             </Field>
             <Field label={t('admin.login_max_failures')} error={errors().login_max_failures}>
-              <Input type="number" min="1" step="1" value={form.login_max_failures} onInput={(e) => setForm('login_max_failures', num(e.currentTarget.value))} />
+              <Input type="number" min="1" step="1" value={form.login_max_failures} onInput={(e) => set('login_max_failures', num(e.currentTarget.value))} />
             </Field>
             <Field label={t('admin.login_ip_max_failures')} error={errors().login_ip_max_failures}>
-              <Input type="number" min="1" step="1" value={form.login_ip_max_failures} onInput={(e) => setForm('login_ip_max_failures', num(e.currentTarget.value))} />
+              <Input type="number" min="1" step="1" value={form.login_ip_max_failures} onInput={(e) => set('login_ip_max_failures', num(e.currentTarget.value))} />
             </Field>
             <Field label={t('admin.login_user_max_failures')} error={errors().login_user_max_failures}>
-              <Input type="number" min="1" step="1" value={form.login_user_max_failures} onInput={(e) => setForm('login_user_max_failures', num(e.currentTarget.value))} />
+              <Input type="number" min="1" step="1" value={form.login_user_max_failures} onInput={(e) => set('login_user_max_failures', num(e.currentTarget.value))} />
             </Field>
           </CardContent>
         </Card>

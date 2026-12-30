@@ -1,7 +1,8 @@
 import { For } from 'solid-js';
-import type { SetStoreFunction } from 'solid-js/store';
 import type { Language, Profile, Theme } from '~/api/types';
+import { LoadBoundary } from '~/components/LoadBoundary';
 import { Field, Input, Select } from '~/components/ui/input';
+import { Skeleton } from '~/components/ui/misc';
 import { SearchSelect } from '~/components/ui/search-select';
 import { commodityOptions, timeZoneOptions } from '~/lib/options';
 import { useI18n } from '~/i18n';
@@ -42,13 +43,13 @@ type Key = keyof Profile;
  */
 export function ProfileFields(props: {
   profile: Profile;
-  set: SetStoreFunction<Profile>;
+  set: <K extends Key>(key: K, value: Profile[K]) => void;
   errors: Record<string, string>;
   only?: Key[];
   class?: string;
 }) {
   const { t } = useI18n();
-  const { currencies } = useSession();
+  const { currencies, refetchCommodities } = useSession();
   const show = (k: Key) => !props.only || props.only.includes(k);
   return (
     <div class={props.class ?? 'grid gap-4 sm:grid-cols-2'}>
@@ -71,7 +72,10 @@ export function ProfileFields(props: {
       )}
       {show('display_currency') && (
         <Field label={t('settings.display_currency')} hint={t('settings.display_currency_hint')} error={props.errors.display_currency}>
-          <SearchSelect options={commodityOptions(currencies())} value={props.profile.display_currency} onChange={(v) => props.set('display_currency', v)} />
+          {/* Round the control alone: the rest of the form needs no currencies. */}
+          <LoadBoundary onRetry={refetchCommodities} fallback={<Skeleton class="h-9 w-full" />}>
+            <SearchSelect options={commodityOptions(currencies())} value={props.profile.display_currency} onChange={(v) => props.set('display_currency', v)} />
+          </LoadBoundary>
         </Field>
       )}
       {show('timezone') && (

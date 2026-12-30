@@ -1,5 +1,6 @@
-import { Wallet } from 'lucide-solid';
-import { Show, type JSX, type ParentComponent } from 'solid-js';
+import { Wallet } from '@lucide/solid';
+import type { JSX } from '@solidjs/web';
+import { Show, type ParentComponent } from 'solid-js';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '~/components/ui/card';
 import { useI18n } from '~/i18n';
 import { cn } from '~/lib/cn';

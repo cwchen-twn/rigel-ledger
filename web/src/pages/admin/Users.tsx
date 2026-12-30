@@ -1,5 +1,6 @@
-import { MailPlus, MoreHorizontal } from 'lucide-solid';
-import { createResource, createSignal, For, Show } from 'solid-js';
+import { MailPlus, MoreHorizontal } from '@lucide/solid';
+import { createMemo, createSignal, For, Show } from 'solid-js';
+import { LoadBoundary } from '~/components/LoadBoundary';
 import { api } from '~/api/client';
 import type { AdminUser } from '~/api/types';
 import { Button } from '~/components/ui/button';
@@ -9,13 +10,15 @@ import { Field, Input } from '~/components/ui/input';
 import { Badge, Table, tdClass, thClass, trClass } from '~/components/ui/misc';
 import { toast } from '~/components/ui/toast';
 import { useI18n } from '~/i18n';
+import { keepRows, retry } from '~/lib/reload';
 import { formatDateTime } from '~/lib/dates';
 import { useSession } from '~/stores/session';
 
 export function Users() {
   const { t, te, fieldErrors } = useI18n();
   const { user } = useSession();
-  const [users, { refetch }] = createResource(() => api.admin.users());
+  const users = createMemo(keepRows(() => api.admin.users()));
+  const refetch = retry(users);
   const [username, setUsername] = createSignal('');
   const [email, setEmail] = createSignal('');
   const [errors, setErrors] = createSignal<Record<string, string>>({});
@@ -90,54 +93,56 @@ export function Users() {
       <Card>
         <CardHeader><CardTitle>{t('admin.users')}</CardTitle></CardHeader>
         <CardContent>
-          <Table>
-            <thead>
-              <tr class="border-b">
-                <th class={thClass}>{t('auth.username')}</th>
-                <th class={thClass}>{t('settings.email')}</th>
-                <th class={thClass}>{t('admin.status')}</th>
-                <th class={thClass}>{t('admin.last_login')}</th>
-                <th class={thClass}><span class="sr-only">{t('common.actions')}</span></th>
-              </tr>
-            </thead>
-            <tbody>
-              <For each={users() ?? []}>
-                {(u) => (
-                  <tr class={trClass}>
-                    <td class={tdClass}>
-                      <div class="font-medium">{u.username}</div>
-                      <Show when={u.display_name}><div class="text-xs text-muted-foreground">{u.display_name}</div></Show>
-                    </td>
-                    <td class={tdClass}>
-                      {u.email}
-                      <Show when={u.email && !u.email_verified}>
-                        <Badge variant="warning" class="ml-2">{t('email.unverified_badge')}</Badge>
-                      </Show>
-                    </td>
-                    <td class={tdClass}>
-                      <div class="flex flex-wrap gap-1">
-                        <Show when={u.is_admin}><Badge>{t('admin.admin')}</Badge></Show>
-                        <Show when={u.invited}><Badge variant="outline">{u.invite_pending ? t('admin.invited') : t('admin.invite_expired')}</Badge></Show>
-                        <Show when={!u.invited && !u.initialized}><Badge variant="outline">{t('admin.setting_up')}</Badge></Show>
-                        <Show when={!u.is_active}><Badge variant="destructive">{t('admin.inactive')}</Badge></Show>
-                      </div>
-                    </td>
-                    <td class={tdClass}>{u.last_login_at ? formatDateTime(u.last_login_at) : '—'}</td>
-                    <td class={`${tdClass} text-right`}>
-                      <Show when={u.id !== user()?.id}>
-                        <DropdownMenu
-                          label={t('common.actions')}
-                          triggerClass="rounded-md p-1.5 hover:bg-accent"
-                          trigger={<MoreHorizontal class="size-4" />}
-                          items={items(u)}
-                        />
-                      </Show>
-                    </td>
-                  </tr>
-                )}
-              </For>
-            </tbody>
-          </Table>
+          <LoadBoundary onRetry={retry(users)}>
+            <Table>
+              <thead>
+                <tr class="border-b">
+                  <th class={thClass}>{t('auth.username')}</th>
+                  <th class={thClass}>{t('settings.email')}</th>
+                  <th class={thClass}>{t('admin.status')}</th>
+                  <th class={thClass}>{t('admin.last_login')}</th>
+                  <th class={thClass}><span class="sr-only">{t('common.actions')}</span></th>
+                </tr>
+              </thead>
+              <tbody>
+                <For each={users()}>
+                  {(u) => (
+                    <tr class={trClass}>
+                      <td class={tdClass}>
+                        <div class="font-medium">{u.username}</div>
+                        <Show when={u.display_name}><div class="text-xs text-muted-foreground">{u.display_name}</div></Show>
+                      </td>
+                      <td class={tdClass}>
+                        {u.email}
+                        <Show when={u.email && !u.email_verified}>
+                          <Badge variant="warning" class="ml-2">{t('email.unverified_badge')}</Badge>
+                        </Show>
+                      </td>
+                      <td class={tdClass}>
+                        <div class="flex flex-wrap gap-1">
+                          <Show when={u.is_admin}><Badge>{t('admin.admin')}</Badge></Show>
+                          <Show when={u.invited}><Badge variant="outline">{u.invite_pending ? t('admin.invited') : t('admin.invite_expired')}</Badge></Show>
+                          <Show when={!u.invited && !u.initialized}><Badge variant="outline">{t('admin.setting_up')}</Badge></Show>
+                          <Show when={!u.is_active}><Badge variant="destructive">{t('admin.inactive')}</Badge></Show>
+                        </div>
+                      </td>
+                      <td class={tdClass}>{u.last_login_at ? formatDateTime(u.last_login_at) : '—'}</td>
+                      <td class={`${tdClass} text-right`}>
+                        <Show when={u.id !== user()?.id}>
+                          <DropdownMenu
+                            label={t('common.actions')}
+                            triggerClass="rounded-md p-1.5 hover:bg-accent"
+                            trigger={<MoreHorizontal class="size-4" />}
+                            items={items(u)}
+                          />
+                        </Show>
+                      </td>
+                    </tr>
+                  )}
+                </For>
+              </tbody>
+            </Table>
+          </LoadBoundary>
         </CardContent>
       </Card>
     </div>

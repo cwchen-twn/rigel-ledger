@@ -1,6 +1,7 @@
 // Styled after shadcn/ui's Button (MIT, https://ui.shadcn.com).
 import { cva, type VariantProps } from 'class-variance-authority';
-import { splitProps, type JSX } from 'solid-js';
+import type { ComponentProps } from '@solidjs/web';
+import { omit } from 'solid-js';
 import { cn } from '~/lib/cn';
 
 export const buttonVariants = cva(
@@ -28,14 +29,14 @@ export const buttonVariants = cva(
   },
 );
 
-export type ButtonProps = JSX.ButtonHTMLAttributes<HTMLButtonElement> & VariantProps<typeof buttonVariants>;
+export type ButtonProps = ComponentProps<'button'> & VariantProps<typeof buttonVariants>;
 
 export function Button(props: ButtonProps) {
-  const [local, rest] = splitProps(props, ['variant', 'size', 'class', 'type']);
+  const rest = omit(props, 'variant', 'size', 'class', 'type');
   return (
     <button
-      type={local.type ?? 'button'}
-      class={cn(buttonVariants({ variant: local.variant, size: local.size }), local.class)}
+      type={props.type ?? 'button'}
+      class={cn(buttonVariants({ variant: props.variant, size: props.size }), props.class)}
       {...rest}
     />
   );

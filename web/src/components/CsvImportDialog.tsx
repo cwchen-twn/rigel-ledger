@@ -1,4 +1,4 @@
-import { FileUp } from 'lucide-solid';
+import { FileUp } from '@lucide/solid';
 import { createEffect, createMemo, createSignal, For, Show } from 'solid-js';
 import { api } from '~/api/client';
 import { AccountCombobox } from '~/components/AccountCombobox';
@@ -42,13 +42,16 @@ export function CsvImportDialog(props: { open: boolean; onOpenChange: (o: boolea
   const [m, setM] = createSignal<Mapping>(BLANK);
   const [busy, setBusy] = createSignal(false);
 
-  createEffect(() => {
-    if (!props.open) return;
-    setFile(null);
-    setSkip(0);
-    setHeader(true);
-    setM(BLANK);
-  });
+  createEffect(
+    () => props.open,
+    (open) => {
+      if (!open) return;
+      setFile(null);
+      setSkip(0);
+      setHeader(true);
+      setM(BLANK);
+    },
+  );
 
   const table = createMemo(() => {
     const f = file();
@@ -64,20 +67,21 @@ export function CsvImportDialog(props: { open: boolean; onOpenChange: (o: boolea
   const parsed = createMemo(() => applyMapping(body(), skip() + (header() ? 2 : 1), m()));
 
   // A new file or header row: guess the columns again.
-  createEffect(() => {
-    const cols = table()[0];
-    if (!cols || !header()) return;
-    setM({ ...BLANK, ...guessMapping(cols) });
-  });
+  createEffect(
+    () => (header() ? table()[0] : undefined),
+    (cols) => {
+      if (cols) setM({ ...BLANK, ...guessMapping(cols) });
+    },
+  );
 
   const pick = async (input: HTMLInputElement) => {
     const f = input.files?.[0];
     if (!f) return;
     setFile({ name: f.name, buf: await f.arrayBuffer() });
   };
-  const set = <K extends keyof Mapping>(k: K, v: Mapping[K]) => setM({ ...m(), [k]: v });
+  const set = <K extends keyof Mapping>(k: K, v: Mapping[K]) => setM((cur) => ({ ...cur, [k]: v }));
   const acct = () => (account() ? book.byId().get(account()!) : undefined);
-  const currency = () => acct()?.commodity ?? book.book()?.base_currency ?? 'USD';
+  const currency = () => acct()?.commodity ?? book.book().base_currency;
 
   const columnSelect = (k: 'date' | 'description' | 'counterparty' | 'amount' | 'out' | 'in', optional = false) => (
     <Select value={String(m()[k])} onChange={(e) => set(k, Number(e.currentTarget.value))}>
@@ -162,7 +166,10 @@ export function CsvImportDialog(props: { open: boolean; onOpenChange: (o: boolea
             <Field label={t('imports.csv_amount_mode')}>
               <Select
                 value={m().amount >= 0 ? 'one' : 'two'}
-                onChange={(e) => (e.currentTarget.value === 'one' ? setM({ ...m(), amount: 0, out: -1, in: -1 }) : setM({ ...m(), amount: -1, out: 0, in: 0 }))}
+                onChange={(e) => {
+                  const one = e.currentTarget.value === 'one';
+                  setM((cur) => ({ ...cur, ...(one ? { amount: 0, out: -1, in: -1 } : { amount: -1, out: 0, in: 0 }) }));
+                }}
               >
                 <option value="one">{t('imports.csv_one_column')}</option>
                 <option value="two">{t('imports.csv_two_columns')}</option>
@@ -205,12 +212,12 @@ export function CsvImportDialog(props: { open: boolean; onOpenChange: (o: boolea
                   </tr>
                 </thead>
                 <tbody>
-                  <For each={parsed().rows.slice(0, PREVIEW)}>
+                  <For each={parsed().rows.slice(0, PREVIEW)} keyed={false}>
                     {(r) => (
                       <tr class={trClass}>
-                        <td class={`${tdClass} whitespace-nowrap tabular-nums`}>{r.date}</td>
-                        <td class={`${tdClass} max-w-xs truncate`}>{[r.description, r.counterparty].filter(Boolean).join(' · ')}</td>
-                        <td class={`${tdClass} text-right`}><Money amount={r.amount} currency={currency()} signed /></td>
+                        <td class={`${tdClass} whitespace-nowrap tabular-nums`}>{r().date}</td>
+                        <td class={`${tdClass} max-w-xs truncate`}>{[r().description, r().counterparty].filter(Boolean).join(' · ')}</td>
+                        <td class={`${tdClass} text-right`}><Money amount={r().amount} currency={currency()} signed /></td>
                       </tr>
                     )}
                   </For>

@@ -1,4 +1,4 @@
-import { A, useNavigate } from '@solidjs/router';
+import { useNavigate } from '@solidjs/router';
 import { createSignal, Show } from 'solid-js';
 import { api } from '~/api/client';
 import { buttonVariants } from '~/components/ui/button';
@@ -43,7 +43,7 @@ export function BookDangerZone() {
       <CardContent class="grid gap-6">
         <div class="flex flex-wrap items-center justify-between gap-3">
           <p class="text-sm text-muted-foreground">{t('book.another_hint')}</p>
-          <A href="/onboarding" class={buttonVariants({ variant: 'outline', size: 'sm' })}>{t('nav.new_book')}</A>
+          <a href="/onboarding" class={buttonVariants({ variant: 'outline', size: 'sm' })}>{t('nav.new_book')}</a>
         </div>
         <Show when={book.isOwner()}>
           <form class="grid gap-3 border-t pt-4" onSubmit={remove}>

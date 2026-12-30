@@ -1,7 +1,8 @@
-import { createEffect, createSignal, For, Show } from 'solid-js';
+import { createEffect, createSignal, For, Show, untrack } from 'solid-js';
 import { api } from '~/api/client';
 import type { AccountClass, AccountInput, CfClass } from '~/api/types';
 import { MoneyInput } from '~/components/Money';
+import { FieldBoundary } from '~/components/LoadBoundary';
 import { Button } from '~/components/ui/button';
 import { Dialog } from '~/components/ui/dialog';
 import { Field, Input, Select } from '~/components/ui/input';
@@ -34,28 +35,34 @@ const SHAPE: Record<QuickKind, { parent: string | null; cls: AccountClass; cash:
  */
 export function NewAccountDialog(props: { open: boolean; onOpenChange: (o: boolean) => void; kind?: QuickKind; onCreated?: () => void }) {
   const { t, te, fieldErrors } = useI18n();
-  const { currencies } = useSession();
+  const { currencies, refetchCommodities } = useSession();
   const book = useBook();
   const [name, setName] = createSignal('');
   const [kind, setKind] = createSignal<QuickKind>('bank');
-  const [currency, setCurrency] = createSignal('');
+  // Empty until picked: the book's own.
+  const [picked, setCurrency] = createSignal('');
+  const currency = () => picked() || book.book().base_currency;
   const [opening, setOpening] = createSignal('');
   const [errors, setErrors] = createSignal<Record<string, string>>({});
   const [busy, setBusy] = createSignal(false);
 
-  createEffect(() => {
-    if (!props.open) return;
-    setKind(props.kind ?? 'bank');
-    setName('');
-    setOpening('');
-    setErrors({});
-    setCurrency(book.book()?.base_currency ?? 'USD');
-  });
+  // A snapshot at opening: only `open` is tracked.
+  createEffect(
+    () => (props.open ? untrack(() => ({ kind: props.kind ?? 'bank' })) : null),
+    (s) => {
+      if (!s) return;
+      setKind(s.kind);
+      setName('');
+      setOpening('');
+      setErrors({});
+      setCurrency('');
+    },
+  );
 
   const submit = async (e: Event, again: boolean) => {
     e.preventDefault();
     const shape = SHAPE[kind()];
-    const parent = shape.parent ? book.accounts()?.find((a) => a.template_key === shape.parent) : undefined;
+    const parent = shape.parent ? book.accounts().find((a) => a.template_key === shape.parent) : undefined;
     const amount = parseAmount(opening());
     const input: AccountInput = {
       parent_id: parent?.id ?? null,
@@ -104,7 +111,12 @@ export function NewAccountDialog(props: { open: boolean; onOpenChange: (o: boole
         </Field>
         <div class="grid gap-4 sm:grid-cols-2">
           <Field label={t('accounts.commodity')} hint={t('accounts.quick_currency_hint')} error={errors().commodity}>
-            <SearchSelect options={commodityOptions(currencies())} value={currency()} onChange={setCurrency} />
+            <FieldBoundary onRetry={() => {
+              refetchCommodities();
+              book.retryBook();
+            }}>
+              <SearchSelect options={commodityOptions(currencies())} value={currency()} onChange={setCurrency} />
+            </FieldBoundary>
           </Field>
           <Field label={kind() === 'card' || kind() === 'loan' ? t('accounts.quick_owed') : t('accounts.quick_balance')}
             hint={t('accounts.quick_balance_hint')} error={errors()['opening_balance.amount']}>

@@ -1,7 +1,7 @@
 // Toasts on Kobalte's Toast, styled after shadcn/ui's Sonner look (MIT).
 import { Toast, toaster } from '@kobalte/core/toast';
-import { CircleAlert, CircleCheck, X } from 'lucide-solid';
-import { Portal } from 'solid-js/web';
+import { CircleAlert, CircleCheck, X } from '@lucide/solid';
+import { Portal } from '@solidjs/web';
 
 export function Toaster() {
   return (

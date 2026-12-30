@@ -1,6 +1,5 @@
 import { useNavigate, useParams } from '@solidjs/router';
-import { createEffect, createResource, createSignal, Match, Show, Switch } from 'solid-js';
-import { createStore } from 'solid-js/store';
+import { createEffect, createMemo, createSignal, createStore, Errored, Loading, Show, snapshot } from 'solid-js';
 import { api } from '~/api/client';
 import type { Profile } from '~/api/types';
 import { AuthCard } from '~/components/AuthCard';
@@ -16,7 +15,7 @@ export default function Invite() {
   const { setUser } = useSession();
   const params = useParams();
   const navigate = useNavigate();
-  const [invitation] = createResource(() => params.token, (tok) => api.invitation(tok));
+  const invitation = createMemo(() => api.invitation(params.token ?? ''));
 
   const [profile, setProfile] = createStore<Profile>({
     username: '', display_name: '', language: 'en', display_currency: 'USD',
@@ -29,20 +28,32 @@ export default function Invite() {
   const [error, setError] = createSignal('');
   const [busy, setBusy] = createSignal(false);
 
-  const prefill = () => {
-    const inv = invitation();
-    if (!inv || loaded()) return;
-    setProfile({
-      username: inv.username, display_name: inv.display_name,
-      language: browserLanguage() ?? inv.language, display_currency: inv.display_currency,
-      timezone: inv.timezone === 'UTC' ? (browserTimeZone() ?? 'UTC') : inv.timezone,
-      date_format: inv.date_format, theme: inv.theme,
+  const set = <K extends keyof Profile>(key: K, value: Profile[K]) =>
+    setProfile((s) => {
+      s[key] = value;
     });
-    setLoaded(true);
-  };
 
-  createEffect(prefill);
-  createEffect(() => loaded() && setLocale(profile.language));
+  createEffect(invitation, {
+    effect: (inv) => {
+      setProfile((s) => {
+        Object.assign(s, {
+          username: inv.username, display_name: inv.display_name,
+          language: browserLanguage() ?? inv.language, display_currency: inv.display_currency,
+          timezone: inv.timezone === 'UTC' ? (browserTimeZone() ?? 'UTC') : inv.timezone,
+          date_format: inv.date_format, theme: inv.theme,
+        });
+      });
+      setLoaded(true);
+    },
+    // The boundary below shows it.
+    error: () => {},
+  });
+  createEffect(
+    () => (loaded() ? profile.language : undefined),
+    (l) => {
+      if (l) setLocale(l);
+    },
+  );
 
   const submit = async (e: Event) => {
     e.preventDefault();
@@ -53,7 +64,7 @@ export default function Invite() {
     setBusy(true);
     setError('');
     try {
-      const { user } = await api.acceptInvite(params.token ?? '', { ...profile, password: password() });
+      const { user } = await api.acceptInvite(params.token ?? '', { ...snapshot(profile), password: password() });
       setUser(user);
       setLocale(user.language);
       navigate('/', { replace: true });
@@ -66,21 +77,21 @@ export default function Invite() {
   };
 
   return (
-    <Switch>
-      <Match when={invitation.error}>
-        <AuthCard title={t('invite.invalid_title')} description={t('invite.invalid')} footer={<a href="/login" class="underline-offset-4 hover:underline">{t('auth.sign_in')}</a>} />
-      </Match>
-      <Match when={invitation()}>
+    <Errored
+      fallback={<AuthCard title={t('invite.invalid_title')} description={t('invite.invalid')} footer={<a href="/login" class="underline-offset-4 hover:underline">{t('auth.sign_in')}</a>} />}
+    >
+      <Loading fallback={null}>
+        <Show when={invitation()}>
         {(inv) => (
             <AuthCard wide title={t('invite.title')} description={t('invite.description', { email: inv().email })}>
               <form class="grid gap-6" onSubmit={submit}>
-                <ProfileFields profile={profile} set={setProfile} errors={errors()} />
+                <ProfileFields profile={profile} set={set} errors={errors()} />
                 <div class="grid gap-4 sm:grid-cols-2">
                   <Field label={t('auth.password')} error={errors().password}>
-                    <Input type="password" autocomplete="new-password" minLength={8} required value={password()} onInput={(e) => setPassword(e.currentTarget.value)} />
+                    <Input type="password" autocomplete="new-password" minlength={8} required value={password()} onInput={(e) => setPassword(e.currentTarget.value)} />
                   </Field>
                   <Field label={t('welcome.confirm_password')} error={errors().confirm_password}>
-                    <Input type="password" autocomplete="new-password" minLength={8} required value={confirm()} onInput={(e) => setConfirm(e.currentTarget.value)} />
+                    <Input type="password" autocomplete="new-password" minlength={8} required value={confirm()} onInput={(e) => setConfirm(e.currentTarget.value)} />
                   </Field>
                 </div>
                 <Show when={error()}>
@@ -90,7 +101,8 @@ export default function Invite() {
               </form>
             </AuthCard>
         )}
-      </Match>
-    </Switch>
+        </Show>
+      </Loading>
+    </Errored>
   );
 }

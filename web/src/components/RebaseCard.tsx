@@ -1,6 +1,7 @@
 import { createSignal, For, Show } from 'solid-js';
 import { api } from '~/api/client';
 import type { RebasePlan } from '~/api/types';
+import { FieldBoundary } from '~/components/LoadBoundary';
 import { Button } from '~/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '~/components/ui/card';
 import { Field } from '~/components/ui/input';
@@ -17,7 +18,7 @@ import { useSession } from '~/stores/session';
  */
 export function RebaseCard() {
   const { t, te } = useI18n();
-  const { currencies } = useSession();
+  const { currencies, refetchCommodities } = useSession();
   const book = useBook();
   const [to, setTo] = createSignal('');
   const [plan, setPlan] = createSignal<RebasePlan | null>(null);
@@ -59,11 +60,13 @@ export function RebaseCard() {
       <CardContent class="grid gap-4">
         <div class="flex flex-wrap items-end gap-2">
           <Field label={t('book.rebase_to')} class="w-48">
-            <SearchSelect
-              options={commodityOptions(currencies()).filter((c) => c.value !== book.book()?.base_currency)}
-              value={to()}
-              onChange={(v) => { setTo(v); setPlan(null); }}
-            />
+            <FieldBoundary onRetry={refetchCommodities}>
+              <SearchSelect
+                options={commodityOptions(currencies()).filter((c) => c.value !== book.book()?.base_currency)}
+                value={to()}
+                onChange={(v) => { setTo(v); setPlan(null); }}
+              />
+            </FieldBoundary>
           </Field>
           <Button type="button" variant="outline" disabled={busy() || !to()} onClick={check}>{t('book.rebase_check')}</Button>
         </div>

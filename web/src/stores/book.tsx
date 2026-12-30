@@ -1,8 +1,9 @@
-import { createContext, createMemo, createResource, useContext, type Accessor, type ParentComponent, type Resource } from 'solid-js';
+import { createContext, createMemo, useContext, type Accessor, type ParentComponent } from 'solid-js';
 import { api } from '~/api/client';
 import type { Account, AccountClass, Book } from '~/api/types';
 import { useI18n } from '~/i18n';
 import { neg } from '~/lib/money';
+import { keepRows, reload } from '~/lib/reload';
 
 export const CLASS_ORDER: AccountClass[] = ['asset', 'liability', 'equity', 'income', 'expense'];
 
@@ -13,10 +14,13 @@ export function naturalAmount(amount: string, cls: AccountClass): string {
 
 interface BookCtx {
   id: Accessor<number>;
-  book: Resource<Book>;
-  accounts: Resource<Account[]>;
+  /** Not ready until loaded: read book and accounts under a LoadBoundary. */
+  book: Accessor<Book>;
+  accounts: Accessor<Account[]>;
   refetchAccounts: () => void;
   refetchBook: () => void;
+  /** For a card's Retry: loads the book again only if it failed, since a reload refills the settings form. */
+  retryBook: () => void;
   byId: Accessor<Map<number, Account>>;
   children: Accessor<Map<number | null, Account[]>>;
   /** The account's own name, translated while it still has its template name. */
@@ -32,13 +36,23 @@ const Ctx = createContext<BookCtx>();
 export const BookProvider: ParentComponent<{ bookId: number }> = (props) => {
   const { t } = useI18n();
   const id = () => props.bookId;
-  const [book, { refetch: refetchBook }] = createResource(id, (b) => api.book(b));
-  const [accounts, { refetch: refetchAccounts }] = createResource(id, (b) => api.accounts(b));
+  const book = createMemo(() => api.book(id()));
+  const accounts = createMemo(keepRows(() => api.accounts(id())));
+  // A failed reload shows in the boundary that reads the value.
+  const refetchBook = () => void reload(book).catch(() => {});
+  const retryBook = () => {
+    try {
+      book();
+    } catch {
+      refetchBook();
+    }
+  };
+  const refetchAccounts = () => void reload(accounts).catch(() => {});
 
-  const byId = createMemo(() => new Map((accounts() ?? []).map((a) => [a.id, a])));
+  const byId = createMemo(() => new Map(accounts().map((a) => [a.id, a])));
   const children = createMemo(() => {
     const m = new Map<number | null, Account[]>();
-    for (const a of accounts() ?? []) {
+    for (const a of accounts()) {
       const list = m.get(a.parent_id) ?? [];
       list.push(a);
       m.set(a.parent_id, list);
@@ -55,18 +69,16 @@ export const BookProvider: ParentComponent<{ bookId: number }> = (props) => {
     }
     return parts.join(' › ');
   };
-  const canEdit = () => book()?.role === 'editor' || book()?.role === 'owner';
-  const isOwner = () => book()?.role === 'owner';
+  const canEdit = () => book().role === 'editor' || book().role === 'owner';
+  const isOwner = () => book().role === 'owner';
 
   return (
-    <Ctx.Provider value={{ id, book, accounts, refetchAccounts, refetchBook, byId, children, name, path, canEdit, isOwner }}>
+    <Ctx value={{ id, book, accounts, refetchAccounts, refetchBook, retryBook, byId, children, name, path, canEdit, isOwner }}>
       {props.children}
-    </Ctx.Provider>
+    </Ctx>
   );
 };
 
 export function useBook(): BookCtx {
-  const ctx = useContext(Ctx);
-  if (!ctx) throw new Error('useBook must be used within BookProvider');
-  return ctx;
+  return useContext(Ctx);
 }

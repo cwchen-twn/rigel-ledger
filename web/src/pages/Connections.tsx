@@ -1,18 +1,20 @@
-import { A } from '@solidjs/router';
-import { KeyRound, Link2, Plus, RefreshCw, ShieldCheck, Trash2 } from 'lucide-solid';
-import { createEffect, createMemo, createResource, createSignal, For, on, onCleanup, Show } from 'solid-js';
+import { KeyRound, Link2, Plus, RefreshCw, ShieldCheck, Trash2 } from '@lucide/solid';
+import { createEffect, createMemo, createSignal, For, Show, untrack } from 'solid-js';
+import { LoadBoundary } from '~/components/LoadBoundary';
 import { api } from '~/api/client';
-import type { Connection, Connector, ConnectorField } from '~/api/types';
+import type { Book, Connection, Connector, ConnectorField } from '~/api/types';
 import { PageHeader } from '~/components/AppShell';
 import { Button } from '~/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '~/components/ui/card';
 import { Dialog } from '~/components/ui/dialog';
 import { Checkbox, Field, Input, Select } from '~/components/ui/input';
-import { Badge, EmptyState, Skeleton } from '~/components/ui/misc';
+import { Badge, EmptyState, ErrorState, Skeleton } from '~/components/ui/misc';
 import { toast } from '~/components/ui/toast';
 import { useI18n } from '~/i18n';
+import { createAmbient } from '~/lib/ambient';
 import { cn } from '~/lib/cn';
 import { formatDateTime } from '~/lib/dates';
+import { keepLast, retry } from '~/lib/reload';
 import { aad, canSeal, seal } from '~/lib/seal';
 import { useSession } from '~/stores/session';
 
@@ -44,9 +46,25 @@ export default function Connections() {
   const { t, te } = useI18n();
   const label = useLabel();
   // The person's own runner's key and connectors (Settings -> Sync runner).
-  const [catalog] = createResource(() => api.connectors());
-  const [list, { refetch }] = createResource(() => api.connections());
-  const [supported] = createResource(() => canSeal());
+  // The header, the notes and the names read the catalog without waiting for
+  // it: the list shows before it is there.
+  const [catalogError, setCatalogError] = createSignal<unknown>(undefined);
+  const [catalog, refetchCatalog] = createAmbient(() =>
+    api.connectors().then(
+      (c) => {
+        setCatalogError(undefined);
+        return c;
+      },
+      (e: unknown) => {
+        setCatalogError(() => e);
+        throw e;
+      },
+    ),
+  );
+  // Polled below: a failed load after the first keeps the list on screen.
+  const list = createMemo(keepLast(() => api.connections()));
+  const refetch = retry(list);
+  const [supported] = createAmbient(() => canSeal());
   const [adding, setAdding] = createSignal(false);
   const [replacing, setReplacing] = createSignal<Connection | null>(null);
   const [deleting, setDeleting] = createSignal<Connection | null>(null);
@@ -59,16 +77,18 @@ export default function Connections() {
   const ready = () => !!catalog()?.key && (catalog()?.connectors.length ?? 0) > 0 && supported() === true;
 
   // While the runner is (or is about to be) working on one of them, follow along.
-  const busy = () =>
-    (list() ?? []).some((c) => c.enabled && !c.needs_reentry && (c.run_requested || c.status === 'new' || c.status === 'needs_user_action'));
-  let timer: ReturnType<typeof setInterval> | undefined;
-  createEffect(
-    on(busy, (b) => {
-      clearInterval(timer);
-      if (b) timer = setInterval(() => refetch(), 3000);
-    }),
+  const busy = createMemo(() =>
+    list().some((c) => c.enabled && !c.needs_reentry && (c.run_requested || c.status === 'new' || c.status === 'needs_user_action')),
   );
-  onCleanup(() => clearInterval(timer));
+  createEffect(busy, {
+    effect: (b) => {
+      if (!b) return;
+      const timer = setInterval(refetch, 3000);
+      return () => clearInterval(timer);
+    },
+    // A first load that failed shows in the list.
+    error: () => {},
+  });
 
   const act = async (fn: () => Promise<void>, ok?: string) => {
     try {
@@ -95,69 +115,75 @@ export default function Connections() {
         <Show when={supported() === false}>
           <p class="rounded-md border border-destructive/40 p-3 text-sm text-destructive">{t('connections.browser_too_old')}</p>
         </Show>
+        <Show when={catalogError()}>
+          <ErrorState title={t('error.load_failed')} message={te(catalogError())} retryLabel={t('common.retry')} onRetry={refetchCatalog} />
+        </Show>
         <Show when={catalog() && !catalog()!.key}>
           <div class="grid gap-1 rounded-md border p-3 text-sm" data-testid="no-runner">
             <p class="text-muted-foreground">{t('connections.no_runner')}</p>
-            <A href="/settings#runner" class="w-fit underline underline-offset-4">{t('runner.go_settings')}</A>
+            <a href="/settings#runner" class="w-fit underline underline-offset-4">{t('runner.go_settings')}</a>
           </div>
         </Show>
 
-        <Show when={!list.loading || list()} fallback={<Skeleton class="h-40 w-full" />}>
+        <LoadBoundary onRetry={refetch} fallback={<Skeleton class="h-40 w-full" />}>
           <Show
-            when={(list() ?? []).length}
+            when={list().length}
             fallback={
               <EmptyState icon={<Link2 />} title={t('connections.empty')}>
                 <p class="text-sm text-muted-foreground">{t('connections.empty_hint')}</p>
               </EmptyState>
             }
           >
-            <For each={list()}>
+            <For each={list()} keyed={(c) => c.id}>
               {(c) => (
-                <Card data-testid={`connection-${c.id}`}>
+                <Card data-testid={`connection-${c().id}`}>
                   <CardHeader>
                     <div class="flex flex-wrap items-start justify-between gap-3">
                       <div class="grid min-w-0 gap-1">
                         <CardTitle class="flex flex-wrap items-center gap-2">
-                          {c.label || name(c)}
-                          <Badge variant={STATUS[c.status]}>{t(`connections.status_${c.status}`)}</Badge>
-                          <Show when={!c.enabled}><Badge variant="outline">{t('connections.paused')}</Badge></Show>
+                          {c().label || name(c())}
+                          <Badge variant={STATUS[c().status]}>{t(`connections.status_${c().status}`)}</Badge>
+                          <Show when={!c().enabled}><Badge variant="outline">{t('connections.paused')}</Badge></Show>
                         </CardTitle>
                         <CardDescription>
-                          {[c.label ? name(c) : '', t('connections.into_book', { book: c.book_name }),
-                            c.last_run_at ? t('connections.last_run', { when: formatDateTime(c.last_run_at) }) : t('connections.never_run')]
+                          {[c().label ? name(c()) : '', t('connections.into_book', { book: c().book_name }),
+                            c().last_run_at ? t('connections.last_run', { when: formatDateTime(c().last_run_at!) }) : t('connections.never_run')]
                             .filter(Boolean).join(' · ')}
                         </CardDescription>
                       </div>
                       <div class="flex flex-wrap gap-2">
-                        <Button size="sm" variant="outline" disabled={!c.enabled || c.run_requested || c.needs_reentry}
-                          onClick={() => act(() => api.syncConnection(c.id), t('connections.sync_requested'))}>
-                          <RefreshCw class={c.run_requested ? 'animate-spin' : ''} /> {c.run_requested ? t('connections.syncing') : t('connections.sync_now')}
+                        <Button size="sm" variant="outline" disabled={!c().enabled || c().run_requested || c().needs_reentry}
+                          onClick={() => act(() => api.syncConnection(c().id), t('connections.sync_requested'))}>
+                          <RefreshCw class={c().run_requested ? 'animate-spin' : ''} /> {c().run_requested ? t('connections.syncing') : t('connections.sync_now')}
                         </Button>
-                        <Button size="sm" variant="outline" disabled={!ready()} onClick={() => setReplacing(c)}>
+                        <Button size="sm" variant="outline" disabled={!ready()} onClick={() => setReplacing(c())}>
                           <KeyRound /> {t('connections.replace')}
                         </Button>
-                        <Button size="sm" variant="ghost" aria-label={t('common.delete')} onClick={() => setDeleting(c)}>
+                        <Button size="sm" variant="ghost" aria-label={t('common.delete')} onClick={() => setDeleting(c())}>
                           <Trash2 />
                         </Button>
                       </div>
                     </div>
                   </CardHeader>
                   <CardContent class="grid gap-3">
-                    <Show when={c.needs_reentry}>
+                    <Show when={c().needs_reentry}>
                       <p class="text-sm text-destructive">{t('connections.key_retired')}</p>
                     </Show>
-                    <Show when={c.status === 'failed' && c.last_error}>
-                      <p class="text-sm text-destructive">{label(`connections.error_${c.last_error}`, t('connections.error_other', { code: c.last_error }))}</p>
+                    <Show when={c().status === 'failed' && c().last_error}>
+                      <p class="text-sm text-destructive">{label(`connections.error_${c().last_error}`, t('connections.error_other', { code: c().last_error }))}</p>
                     </Show>
-                    <Show when={c.challenge}>{(ch) => <ChallengeForm connection={c} challenge={ch()} onDone={refetch} />}</Show>
+                    {/* Remounted for a new challenge only: a poll must not empty the answer. */}
+                    <Show when={c().challenge?.id} keyed>
+                      {(_) => <ChallengeForm connection={c()} challenge={c().challenge!} onDone={refetch} />}
+                    </Show>
                     <div class="flex flex-wrap items-center gap-x-6 gap-y-2">
-                      <Checkbox checked={c.enabled} label={t('connections.enabled')}
-                        onChange={(e) => act(() => api.updateConnection(c.id, { enabled: e.currentTarget.checked }))} />
+                      <Checkbox checked={c().enabled} label={t('connections.enabled')}
+                        onChange={(e) => act(() => api.updateConnection(c().id, { enabled: e.currentTarget.checked }))} />
                       <label class="flex items-center gap-2 text-sm">
                         {t('connections.every')}
-                        <Select class="h-8 w-auto" value={String(c.interval_hours)}
-                          onChange={(e) => act(() => api.updateConnection(c.id, { interval_hours: Number(e.currentTarget.value) }))}>
-                          <For each={INTERVALS.includes(c.interval_hours) ? INTERVALS : [...INTERVALS, c.interval_hours]}>
+                        <Select class="h-8 w-auto" value={String(c().interval_hours)}
+                          onChange={(e) => act(() => api.updateConnection(c().id, { interval_hours: Number(e.currentTarget.value) }))}>
+                          <For each={INTERVALS.includes(c().interval_hours) ? INTERVALS : [...INTERVALS, c().interval_hours]}>
                             {(h) => <option value={String(h)}>{t('connections.hours', { n: h })}</option>}
                           </For>
                         </Select>
@@ -168,7 +194,7 @@ export default function Connections() {
               )}
             </For>
           </Show>
-        </Show>
+        </LoadBoundary>
 
         <Card>
           <CardHeader>
@@ -224,16 +250,20 @@ export default function Connections() {
 function ChallengeForm(props: { connection: Connection; challenge: NonNullable<Connection['challenge']>; onDone: () => void }) {
   const { t, te } = useI18n();
   const [answer, setAnswer] = createSignal('');
-  const [catalog] = createResource(() => api.connectors());
   const [busy, setBusy] = createSignal(false);
   const submit = async (e: Event) => {
     e.preventDefault();
-    const key = catalog()?.key;
-    if (!key) return;
+    // Read before the first await: the list is polled, and a new challenge
+    // must never receive the answer typed for this one.
+    const connectionId = props.connection.id;
+    const { id: challengeId, kind } = props.challenge;
+    const typed = answer().trim();
     setBusy(true);
     try {
-      const sealed = await seal(key.public_key, props.challenge.kind === 'device' ? 'confirmed' : answer().trim(), aad('answer', props.challenge.id));
-      await api.answerChallenge(props.connection.id, props.challenge.id, sealed);
+      const { key } = await api.connectors();
+      if (!key) return;
+      const sealed = await seal(key.public_key, kind === 'device' ? 'confirmed' : typed, aad('answer', challengeId));
+      await api.answerChallenge(connectionId, challengeId, sealed);
       toast.success(t('connections.answer_sent'));
       setAnswer('');
       props.onDone();
@@ -280,9 +310,9 @@ function CredentialsDialog(props: {
   const { t, te, fieldErrors } = useI18n();
   const label = useLabel();
   const { user } = useSession();
-  const [books] = createResource(() => props.open && props.mode === 'add', () => api.books());
+  const [books] = createAmbient(() => (props.open && props.mode === 'add' ? api.books() : Promise.resolve<Book[]>([])));
   const [connector, setConnector] = createSignal('');
-  const [bookId, setBookId] = createSignal(0);
+  const [picked, setBookId] = createSignal(0);
   const [name, setName] = createSignal('');
   const [interval, setInterval_] = createSignal(24);
   const [values, setValues] = createSignal<Record<string, string>>({});
@@ -291,19 +321,26 @@ function CredentialsDialog(props: {
   const [busy, setBusy] = createSignal(false);
 
   const editable = () => (books() ?? []).filter((b) => b.role === 'owner' || b.role === 'editor');
-  createEffect(() => {
-    if (!props.open) return;
-    setValues({});
-    setErrors({});
-    setConsent(props.mode === 'replace');
-    setName('');
-    setInterval_(24);
-    setConnector(props.connection?.connector ?? props.connectors[0]?.id ?? '');
-  });
-  createEffect(() => {
+  // A snapshot at opening: only `open` is tracked.
+  createEffect(
+    () => (props.open ? untrack(() => ({ consent: props.mode === 'replace', connector: props.connection?.connector ?? props.connectors[0]?.id ?? '' })) : null),
+    (s) => {
+      if (!s) return;
+      setValues({});
+      setErrors({});
+      setConsent(s.consent);
+      setName('');
+      setInterval_(24);
+      setConnector(s.connector);
+    },
+  );
+  // The picked book while it is one to write to, else the default, else the first.
+  const bookId = () => {
     const b = editable();
-    if (props.open && b.length && !b.some((x) => x.id === bookId())) setBookId(user()?.default_book_id && b.some((x) => x.id === user()!.default_book_id) ? user()!.default_book_id! : b[0].id);
-  });
+    if (b.some((x) => x.id === picked())) return picked();
+    const def = user()?.default_book_id;
+    return def && b.some((x) => x.id === def) ? def : (b[0]?.id ?? 0);
+  };
   const current = () => props.connectors.find((c) => c.id === connector());
   // A choice starts on its first option, so it always has a value.
   const value = (f: ConnectorField) => values()[f.name] ?? (f.kind === 'choice' ? (f.options?.[0] ?? '') : '');
@@ -313,18 +350,21 @@ function CredentialsDialog(props: {
     e.preventDefault();
     const c = current();
     const u = user();
-    if (!c || !u || !props.keyInfo) return;
+    // The key the blob is sealed to and the id sent with it must be one pair.
+    const key = props.keyInfo;
+    const connectionId = props.connection?.id;
+    if (!c || !u || !key) return;
     setBusy(true);
     try {
       const creds: Record<string, string> = {};
       for (const f of c.fields) creds[f.name] = f.kind === 'id_number' ? value(f).trim().toUpperCase() : value(f);
-      const sealed = await seal(props.keyInfo.public_key, JSON.stringify(creds), aad('credentials', u.id, c.id));
+      const sealed = await seal(key.public_key, JSON.stringify(creds), aad('credentials', u.id, c.id));
       setValues({}); // the plaintext does not outlive the request
       if (props.mode === 'add') {
-        await api.createConnection({ book_id: bookId(), connector: c.id, label: name().trim(), interval_hours: interval(), key_id: props.keyInfo.id, sealed });
+        await api.createConnection({ book_id: bookId(), connector: c.id, label: name().trim(), interval_hours: interval(), key_id: key.id, sealed });
         toast.success(t('connections.added'));
       } else {
-        await api.replaceCredentials(props.connection!.id, props.keyInfo.id, sealed);
+        await api.replaceCredentials(connectionId!, key.id, sealed);
         toast.success(t('connections.replaced'));
       }
       props.onSaved();
@@ -364,7 +404,7 @@ function CredentialsDialog(props: {
             </Field>
           </div>
           <Field label={t('connections.label')} hint={t('connections.label_hint')} error={errors().label}>
-            <Input maxLength={80} value={name()} placeholder={t('common.optional')} onInput={(e) => setName(e.currentTarget.value)} />
+            <Input maxlength={80} value={name()} placeholder={t('common.optional')} onInput={(e) => setName(e.currentTarget.value)} />
           </Field>
         </Show>
 
@@ -377,12 +417,20 @@ function CredentialsDialog(props: {
                   type={f.kind === 'secret' ? 'password' : 'text'}
                   autocomplete={f.kind === 'secret' ? 'new-password' : 'off'}
                   autocapitalize={f.kind === 'id_number' ? 'characters' : 'off'}
-                  spellcheck={false}
+                  // The string: Solid 2 leaves a false attribute out, and the
+                  // browser would then spellcheck (and may upload) what is typed.
+                  spellcheck="false"
                   required={!f.optional}
                   value={values()[f.name] ?? ''}
-                  onInput={(e) => setValues({ ...values(), [f.name]: e.currentTarget.value })}
+                  onInput={(e) => {
+                    const v = e.currentTarget.value;
+                    setValues((cur) => ({ ...cur, [f.name]: v }));
+                  }}
                 />}>
-                  <Select value={value(f)} onChange={(e) => setValues({ ...values(), [f.name]: e.currentTarget.value })}>
+                  <Select value={value(f)} onChange={(e) => {
+                    const v = e.currentTarget.value;
+                    setValues((cur) => ({ ...cur, [f.name]: v }));
+                  }}>
                     <For each={f.options ?? []}>{(o) => <option value={o}>{label(`connector.${connector()}.option.${f.name}.${o}`, o)}</option>}</For>
                   </Select>
                 </Show>

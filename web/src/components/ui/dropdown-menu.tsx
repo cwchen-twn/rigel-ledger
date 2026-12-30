@@ -1,6 +1,7 @@
 // A menu on Kobalte's DropdownMenu, styled after shadcn/ui (MIT).
 import { DropdownMenu as K } from '@kobalte/core/dropdown-menu';
-import { For, Show, type JSX } from 'solid-js';
+import type { JSX } from '@solidjs/web';
+import { For, Show } from 'solid-js';
 import { cn } from '~/lib/cn';
 
 export interface MenuItem {
@@ -13,13 +14,23 @@ export interface MenuItem {
 }
 
 export function DropdownMenu(props: { trigger: JSX.Element; items: MenuItem[]; triggerClass?: string; label?: string }) {
+  // A closing menu focuses its trigger a frame later, and Kobalte lets nothing
+  // cancel that: a dialog opened by the item lost its focus, and what was typed,
+  // to the page behind it. So the item runs once the trigger has focus, which is
+  // also where the dialog returns it.
+  let chosen: (() => void) | undefined;
+  const runChosen = () => {
+    const run = chosen;
+    chosen = undefined;
+    if (run) queueMicrotask(run);
+  };
   return (
     <K placement="bottom-end">
       <K.Trigger class={props.triggerClass} aria-label={props.label}>
         {props.trigger}
       </K.Trigger>
       <K.Portal>
-        <K.Content class="z-50 min-w-40 overflow-hidden rounded-md border bg-popover p-1 text-popover-foreground shadow-md">
+        <K.Content onCloseAutoFocus={runChosen} class="z-50 min-w-40 overflow-hidden rounded-md border bg-popover p-1 text-popover-foreground shadow-md">
           <For each={props.items}>
             {(item) => (
               <>
@@ -28,7 +39,7 @@ export function DropdownMenu(props: { trigger: JSX.Element; items: MenuItem[]; t
                 </Show>
                 <K.Item
                   disabled={item.disabled}
-                  onSelect={item.onSelect}
+                  onSelect={() => { chosen = item.onSelect; }}
                   class={cn(
                     'relative flex cursor-default items-center gap-2 rounded-sm px-2 py-1.5 text-sm outline-none select-none',
                     'data-[highlighted]:bg-accent data-[highlighted]:text-accent-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50',

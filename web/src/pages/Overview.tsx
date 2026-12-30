@@ -1,6 +1,6 @@
-import { A } from '@solidjs/router';
-import { ChevronRight, CircleCheck, CircleAlert } from 'lucide-solid';
-import { createMemo, createResource, createSignal, For, Show } from 'solid-js';
+import { ChevronRight, CircleCheck, CircleAlert } from '@lucide/solid';
+import { createMemo, createSignal, For, latest, Show } from 'solid-js';
+import { LoadBoundary, Quiet } from '~/components/LoadBoundary';
 import { api } from '~/api/client';
 import type { Account, AccountBalance, AccountClass } from '~/api/types';
 import { PageHeader } from '~/components/AppShell';
@@ -13,7 +13,9 @@ import { useI18n } from '~/i18n';
 import { cn } from '~/lib/cn';
 import { today } from '~/lib/dates';
 import { add, isZero, neg, sub } from '~/lib/money';
+import { retry } from '~/lib/reload';
 import { CLASS_ORDER, naturalAmount, useBook } from '~/stores/book';
+import { useSession } from '~/stores/session';
 
 /**
  * Every account's balance as of a date, rolled up the tree. Assets and
@@ -26,16 +28,23 @@ import { CLASS_ORDER, naturalAmount, useBook } from '~/stores/book';
  */
 export default function Overview() {
   const { t } = useI18n();
+  const { refetchCommodities } = useSession();
   const book = useBook();
   const [asOf, setAsOf] = createSignal(today());
   const [showZero, setShowZero] = createSignal(false);
   const [collapsed, setCollapsed] = createSignal<Set<number>>(new Set());
-  const [balances] = createResource(() => [book.id(), asOf()] as const, ([id, d]) => api.balances(id, d));
+  const balances = createMemo(() => api.balances(book.id(), asOf()));
+  const reloadAll = () => {
+    book.refetchBook();
+    book.refetchAccounts();
+    refetchCommodities();
+    retry(balances)();
+  };
 
-  const byAccount = createMemo(() => new Map((balances()?.accounts ?? []).map((b) => [b.account_id, b])));
-  const base = () => balances()?.base_currency ?? book.book()?.base_currency ?? 'USD';
-  const total = (cls: AccountClass) => naturalAmount(balances()?.class_values?.[cls] ?? balances()?.class_totals[cls] ?? '0', cls);
-  const unrealised = () => balances()?.unrealised ?? '0';
+  const byAccount = createMemo(() => new Map(balances().accounts.map((b) => [b.account_id, b])));
+  const base = () => balances().base_currency;
+  const total = (cls: AccountClass) => naturalAmount(balances().class_values?.[cls] ?? balances().class_totals[cls] ?? '0', cls);
+  const unrealised = () => balances().unrealised ?? '0';
   const netIncome = () => add(total('income'), neg(total('expense')));
   const netWorth = () => add(total('asset'), neg(total('liability')));
 
@@ -105,7 +114,7 @@ export default function Overview() {
             <Checkbox checked={showZero()} onChange={(e) => setShowZero(e.currentTarget.checked)} label={t('overview.show_zero')} />
             <label class="flex items-center gap-2 text-sm text-muted-foreground">
               {t('overview.as_of')}
-              <Input type="date" class="w-40" value={asOf()} onChange={(e) => e.currentTarget.value && setAsOf(e.currentTarget.value)} />
+              <Input type="date" class="w-40" value={latest(asOf)} onChange={(e) => e.currentTarget.value && setAsOf(e.currentTarget.value)} />
             </label>
           </>
         }
@@ -123,25 +132,25 @@ export default function Overview() {
                 <span class="text-sm text-muted-foreground">{kpi.label}</span>
               </CardHeader>
               <CardContent class="px-4">
-                <Show when={balances()} fallback={<Skeleton class="h-7 w-32" />}>
+                <Quiet fallback={<Skeleton class="h-7 w-32" />}>
                   <Money class="text-2xl font-semibold" signed amount={kpi.value()} currency={base()} />
-                </Show>
+                </Quiet>
               </CardContent>
             </Card>
           )}
         </For>
       </div>
 
-      <Show when={balances() && book.accounts()} fallback={<Skeleton class="h-64 w-full" />}>
-        <Show when={balances()!.accounts.some((a) => !isEmpty(a)) || showZero()} fallback={
+      <LoadBoundary onRetry={reloadAll} fallback={<Skeleton class="h-64 w-full" />}>
+        <Show when={balances().accounts.some((a) => !isEmpty(a)) || showZero()} fallback={
           <EmptyState title={t('overview.empty_title')}>
             <p class="mb-3">{t('overview.empty_hint')}</p>
-            <A href={`/b/${book.id()}/accounts?new=bank`} class={buttonVariants({ size: 'sm' })}>{t('overview.add_bank')}</A>
+            <a href={`/b/${book.id()}/accounts?new=bank`} class={buttonVariants({ size: 'sm' })}>{t('overview.add_bank')}</a>
           </EmptyState>
         }>
-          <Show when={balances()!.missing?.length}>
+          <Show when={balances().missing?.length}>
             <p class="mb-4 rounded-md bg-amber-500/10 px-3 py-2 text-sm text-amber-700 dark:text-amber-400">
-              {t('reports.missing', { list: balances()!.missing.join(', ') })}
+              {t('reports.missing', { list: balances().missing.join(', ') })}
             </p>
           </Show>
           <div class="grid gap-4 lg:grid-cols-2">
@@ -176,14 +185,14 @@ export default function Overview() {
           <div class="mt-4 flex items-center justify-end gap-2 text-sm text-muted-foreground">
             <span>{t('overview.check')}:</span>
             <Show
-              when={isZero(balances()!.check)}
-              fallback={<span class="flex items-center gap-1 text-destructive"><CircleAlert class="size-4" />{t('overview.check_bad')} {balances()!.check}</span>}
+              when={isZero(balances().check)}
+              fallback={<span class="flex items-center gap-1 text-destructive"><CircleAlert class="size-4" />{t('overview.check_bad')} {balances().check}</span>}
             >
               <span class="flex items-center gap-1 text-positive"><CircleCheck class="size-4" />{t('overview.check_ok')}</span>
             </Show>
           </div>
         </Show>
-      </Show>
+      </LoadBoundary>
     </>
   );
 }

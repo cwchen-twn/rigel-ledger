@@ -1,5 +1,5 @@
-import { FileText, Paperclip, X } from 'lucide-solid';
-import { For, Show, createMemo, onCleanup } from 'solid-js';
+import { FileText, Paperclip, X } from '@lucide/solid';
+import { For, Show, createEffect, createMemo } from 'solid-js';
 import { api } from '~/api/client';
 import type { Attachment } from '~/api/types';
 import { Button } from '~/components/ui/button';
@@ -28,11 +28,8 @@ export function Attachments(props: {
   const empty = () => !props.attachments.length && !props.queued.length;
 
   // Previews of the files not uploaded yet, released when they go.
-  const previews = createMemo<string[]>((prev) => {
-    for (const url of prev) URL.revokeObjectURL(url);
-    return props.queued.map((f) => (f.type.startsWith('image/') ? URL.createObjectURL(f) : ''));
-  }, []);
-  onCleanup(() => previews().forEach((url) => url && URL.revokeObjectURL(url)));
+  const previews = createMemo(() => props.queued.map((f) => (f.type.startsWith('image/') ? URL.createObjectURL(f) : '')));
+  createEffect(previews, (urls) => () => urls.forEach((url) => url && URL.revokeObjectURL(url)));
 
   const tile = 'relative grid size-20 shrink-0 place-items-center overflow-hidden rounded-md border bg-muted text-muted-foreground';
   const removeButton = (label: string, onClick: () => void) => (

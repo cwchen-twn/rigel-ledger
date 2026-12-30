@@ -1,25 +1,31 @@
-import { A, useLocation, useNavigate } from '@solidjs/router';
-import { BookOpen, ChartColumn, ChevronsUpDown, Inbox, LayoutDashboard, Link2, List, LogOut, Menu, Plus, Settings, Shield, SlidersHorizontal, Wallet } from 'lucide-solid';
-import { createResource, createSignal, onCleanup, Show, type JSX, type ParentComponent } from 'solid-js';
+import { useLinkState, useLocation, useNavigate } from '@solidjs/router';
+import type { JSX } from '@solidjs/web';
+import { BookOpen, ChartColumn, ChevronsUpDown, Inbox, LayoutDashboard, Link2, List, LogOut, Menu, Plus, Settings, Shield, SlidersHorizontal, Wallet } from '@lucide/solid';
+import { createSignal, onSettled, Show, type ParentComponent } from 'solid-js';
 import { api } from '~/api/client';
 import { DropdownMenu, type MenuItem } from '~/components/ui/dropdown-menu';
 import { Sheet } from '~/components/ui/dialog';
 import { useI18n } from '~/i18n';
+import { createAmbient } from '~/lib/ambient';
 import { cn } from '~/lib/cn';
 import { useSession } from '~/stores/session';
 
 function NavLink(props: { href: string; icon: JSX.Element; label: string; end?: boolean; onClick?: () => void }) {
+  // Not the anchor's data-active: without `end` it would light Overview on
+  // every page of a book. The router sets aria-current itself.
+  const link = useLinkState(() => props.href, { end: props.end });
   return (
-    <A
+    <a
       href={props.href}
-      end={props.end}
-      onClick={props.onClick}
-      class="flex items-center gap-2 rounded-md px-2 py-1.5 text-sm text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground [&_svg]:size-4"
-      activeClass="!bg-accent !text-accent-foreground font-medium"
+      onClick={() => props.onClick?.()}
+      class={[
+        'flex items-center gap-2 rounded-md px-2 py-1.5 text-sm text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground [&_svg]:size-4',
+        { '!bg-accent !text-accent-foreground font-medium': link.active() },
+      ]}
     >
       {props.icon}
       {props.label}
-    </A>
+    </a>
   );
 }
 
@@ -33,7 +39,8 @@ export const AppShell: ParentComponent<{ bookId: number | null }> = (props) => {
   const { user, logout } = useSession();
   const navigate = useNavigate();
   const location = useLocation();
-  const [books] = createResource(() => api.books());
+  // Decoration: a failed list leaves the book's name out, not the shell.
+  const [books] = createAmbient(() => api.books());
   const [mobileOpen, setMobileOpen] = createSignal(false);
   const current = () => books()?.find((b) => b.id === props.bookId);
 
@@ -181,14 +188,16 @@ function ChallengeBanner() {
       /* not signed in, or the server is away: say nothing */
     }
   };
-  poll();
-  const timer = setInterval(poll, 15000);
-  onCleanup(() => clearInterval(timer));
+  onSettled(() => {
+    void poll();
+    const timer = setInterval(poll, 15000);
+    return () => clearInterval(timer);
+  });
   return (
     <Show when={waiting() > 0 && location.pathname !== '/connections'}>
-      <A href="/connections" class="mb-4 flex items-center gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm hover:bg-amber-500/15">
+      <a href="/connections" class="mb-4 flex items-center gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm hover:bg-amber-500/15">
         <Link2 class="size-4 shrink-0" /> {t('connections.banner', { count: waiting() })}
-      </A>
+      </a>
     </Show>
   );
 }

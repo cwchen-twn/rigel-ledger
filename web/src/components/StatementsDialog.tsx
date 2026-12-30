@@ -1,5 +1,5 @@
-import { FileUp, X } from 'lucide-solid';
-import { createEffect, createResource, createSignal, For, Match, Show, Switch } from 'solid-js';
+import { FileUp, X } from '@lucide/solid';
+import { createEffect, createSignal, For, Match, Show, Switch } from 'solid-js';
 import { api } from '~/api/client';
 import type { ImportRowInput, SourceAccount } from '~/api/types';
 import { Button } from '~/components/ui/button';
@@ -7,6 +7,7 @@ import { Dialog } from '~/components/ui/dialog';
 import { Field, Input, Select } from '~/components/ui/input';
 import { toast } from '~/components/ui/toast';
 import { useI18n } from '~/i18n';
+import { createAmbient } from '~/lib/ambient';
 import { prepareFile } from '~/lib/attachments';
 import { cn } from '~/lib/cn';
 import { readReceipt } from '~/lib/receipts';
@@ -63,18 +64,18 @@ export function StatementsDialog(props: { open: boolean; onOpenChange: (o: boole
   const [busy, setBusy] = createSignal(false);
   const [dragging, setDragging] = createSignal(false);
   // A ContiWeb export does not say which account it is: the ones already known (from a sync or a PDF).
-  const [sources] = createResource(
-    () => (props.open ? book.id() : false),
-    (id) => api.importSources(id).catch(() => [] as SourceAccount[]),
-  );
+  const [sources] = createAmbient(() => (props.open ? api.importSources(book.id()) : Promise.resolve<SourceAccount[]>([])));
   const continental = () => (sources() ?? []).filter((s) => s.external_id.startsWith('py-continental-') && s.currency);
   let next = 0;
 
-  createEffect(() => {
-    if (!props.open) return;
-    setItems([]);
-    setPassword('');
-  });
+  createEffect(
+    () => props.open,
+    (open) => {
+      if (!open) return;
+      setItems([]);
+      setPassword('');
+    },
+  );
 
   const update = (key: number, patch: Partial<Item>) => setItems((xs) => xs.map((x) => (x.key === key ? { ...x, ...patch } : x)));
   const fail = (err: unknown): Status => {

@@ -1,5 +1,6 @@
-import { Check, FileText, FileUp, Inbox, Paperclip, Trash2, WandSparkles, X } from 'lucide-solid';
-import { createEffect, createMemo, createResource, createSignal, For, on, Show } from 'solid-js';
+import { Check, FileText, FileUp, Inbox, Paperclip, Trash2, WandSparkles, X } from '@lucide/solid';
+import { createEffect, createMemo, createSignal, For, Show } from 'solid-js';
+import { LoadBoundary, Quiet } from '~/components/LoadBoundary';
 import { api } from '~/api/client';
 import type { Drift, ImportRow, Proposal, SourceAccount } from '~/api/types';
 import { AccountCombobox } from '~/components/AccountCombobox';
@@ -15,6 +16,7 @@ import { Checkbox, Field, Input } from '~/components/ui/input';
 import { Badge, EmptyState, Skeleton } from '~/components/ui/misc';
 import { toast } from '~/components/ui/toast';
 import { useI18n } from '~/i18n';
+import { keepRows, retry } from '~/lib/reload';
 import { formatDate } from '~/lib/dates';
 import { abs, cmp, isZero, mul, neg, parseAmount, strip, sub } from '~/lib/money';
 import { useBook } from '~/stores/book';
@@ -45,10 +47,18 @@ export default function Imports() {
   const { t, te, intl } = useI18n();
   const { user, refetchCommodities } = useSession();
   const book = useBook();
-  const [queue, { refetch: refetchQueue }] = createResource(book.id, (id) => api.importQueue(id));
-  const [sources, { refetch: refetchSources }] = createResource(book.id, (id) => api.importSources(id));
-  const [rules, { refetch: refetchRules }] = createResource(book.id, (id) => api.importRules(id));
-  const [drift, { refetch: refetchDrift }] = createResource(book.id, (id) => api.drift(id));
+  const queue = createMemo(keepRows(() => api.importQueue(book.id())));
+  const sources = createMemo(keepRows(() => api.importSources(book.id())));
+  const rules = createMemo(keepRows(() => api.importRules(book.id())));
+  const drift = createMemo(keepRows(() => api.drift(book.id()), (d) => d.account_id));
+  // Retry for a card: its own list and what it takes its names from.
+  const reloadCard = (source: Parameters<typeof retry>[number]) => () => {
+    book.refetchBook();
+    book.refetchAccounts();
+    refetchCommodities();
+    retry(source)();
+  };
+  const refetchRules = retry(rules);
   const [chosen, setChosen] = createSignal<Record<number, number | null>>({});
   // A trade's settled cash as typed, unsigned: the trade's direction signs it.
   const [cashTyped, setCashTyped] = createSignal<Record<number, string>>({});
@@ -61,10 +71,8 @@ export default function Imports() {
   const [ruleFor, setRuleFor] = createSignal<ImportRow | null>(null);
   const [adjusting, setAdjusting] = createSignal<Drift | null>(null);
 
-  const reload = () => {
-    refetchQueue();
-    refetchSources();
-    refetchDrift();
+  const reloadAll = () => {
+    retry(queue, sources, drift)();
     // A mapping or a trade can make accounts (a security's) and register a
     // security; the drift card and the pickers need to know them.
     book.refetchAccounts();
@@ -76,7 +84,7 @@ export default function Imports() {
     const a = id ? book.byId().get(id) : undefined;
     return a ? book.path(a.id) : '';
   };
-  const rowsById = createMemo(() => new Map((queue() ?? []).map((r) => [r.id, r])));
+  const rowsById = createMemo(() => new Map(queue().map((r) => [r.id, r])));
   const category = (r: ImportRow) => (r.id in chosen() ? chosen()[r.id] : r.proposed_account_id);
 
   // ---- holdings and trades (#37) ----
@@ -125,15 +133,17 @@ export default function Imports() {
           // the same charge as a waiting row: settled when that one is accepted
           !(r.proposal === 'duplicate' && r.match_transaction_id === null && r.match_row_id !== null);
   const sourceUnmapped = (s: SourceAccount) => !s.ignored && (s.account_id === null || (s.kind === 'brokerage' && s.settlement_account_id === null));
-  const unmapped = () => (sources() ?? []).filter(sourceUnmapped);
+  const unmapped = () => sources().filter(sourceUnmapped);
 
   const toggle = (id: number, on: boolean) => {
-    const s = new Set(selected());
-    if (on) s.add(id);
-    else s.delete(id);
-    setSelected(s);
+    setSelected((cur) => {
+      const s = new Set(cur);
+      if (on) s.add(id);
+      else s.delete(id);
+      return s;
+    });
   };
-  const allSelectable = () => (queue() ?? []).filter(acceptable).map((r) => r.id);
+  const allSelectable = () => queue().filter(acceptable).map((r) => r.id);
 
   /** Accept rows; a row whose category the person changed goes with that category. */
   const accept = async (ids: number[]) => {
@@ -177,7 +187,7 @@ export default function Imports() {
       toast.error(te(err));
     } finally {
       setBusy(false);
-      reload();
+      reloadAll();
     }
   };
   const ignore = async (ids: number[]) => {
@@ -189,7 +199,7 @@ export default function Imports() {
       toast.error(te(err));
     } finally {
       setBusy(false);
-      reload();
+      reloadAll();
     }
   };
   const map = async (sourceId: number, accountId: number | null, settlementId: number | null = null, ignored = false) => {
@@ -199,7 +209,7 @@ export default function Imports() {
     } catch (err) {
       toast.error(te(err));
     }
-    reload();
+    reloadAll();
   };
   const removeRule = async (id: number) => {
     try {
@@ -257,148 +267,154 @@ export default function Imports() {
       <PageHeader
         title={t('imports.title')}
         actions={
-          <Show when={book.canEdit()}>
-            <div class="flex flex-wrap gap-2">
-              <Button variant="outline" onClick={() => setPdfOpen(true)}>
-                <FileText /> {t('imports.files_open_dialog')}
-              </Button>
-              <Button onClick={() => setCsvOpen(true)}>
-                <FileUp /> {t('imports.csv_open')}
-              </Button>
-            </div>
-          </Show>
+          <Quiet>
+            <Show when={book.canEdit()}>
+              <div class="flex flex-wrap gap-2">
+                <Button variant="outline" onClick={() => setPdfOpen(true)}>
+                  <FileText /> {t('imports.files_open_dialog')}
+                </Button>
+                <Button onClick={() => setCsvOpen(true)}>
+                  <FileUp /> {t('imports.csv_open')}
+                </Button>
+              </div>
+            </Show>
+          </Quiet>
         }
       />
 
       <div class="grid gap-6">
-        <Show when={(drift() ?? []).length}>
-          <Card class="border-amber-500/40">
-            <CardHeader>
-              <CardTitle>{t('imports.drift_title')}</CardTitle>
-              <CardDescription>{t('imports.drift_hint')}</CardDescription>
-            </CardHeader>
-            <CardContent class="grid gap-2">
-              <For each={drift()}>
-                {(d) => {
-                  const cur = () => book.byId().get(d.account_id)?.commodity ?? book.book()?.base_currency ?? 'USD';
-                  return (
-                    <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-sm">
-                      <div class="min-w-0">
-                        <span class="font-medium">{accountName(d.account_id)}</span>
-                        <div class="text-muted-foreground">
-                          {t(d.source === 'manual' ? 'imports.drift_line_manual' : 'imports.drift_line', { date: fmt(d.date) })} <Money amount={d.asserted} currency={cur()} /> ·{' '}
-                          {t('imports.drift_books')} <Money amount={d.booked} currency={cur()} /> ·{' '}
-                          {t('imports.drift_diff')} <Money class="text-foreground" amount={sub(d.asserted, d.booked)} currency={cur()} signed />
-                        </div>
-                        <Show when={d.first !== d.date || d.since}>
-                          <div class="text-xs text-muted-foreground">
-                            {d.since ? t('imports.drift_since', { since: fmt(d.since), first: fmt(d.first) }) : t('imports.drift_never', { first: fmt(d.first) })}
+        <LoadBoundary onRetry={reloadCard(drift)} fallback={[]}>
+          <Show when={drift().length}>
+            <Card class="border-amber-500/40">
+              <CardHeader>
+                <CardTitle>{t('imports.drift_title')}</CardTitle>
+                <CardDescription>{t('imports.drift_hint')}</CardDescription>
+              </CardHeader>
+              <CardContent class="grid gap-2">
+                <For each={drift()}>
+                  {(d) => {
+                    const cur = () => book.byId().get(d.account_id)?.commodity ?? book.book()?.base_currency ?? 'USD';
+                    return (
+                      <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-sm">
+                        <div class="min-w-0">
+                          <span class="font-medium">{accountName(d.account_id)}</span>
+                          <div class="text-muted-foreground">
+                            {t(d.source === 'manual' ? 'imports.drift_line_manual' : 'imports.drift_line', { date: fmt(d.date) })} <Money amount={d.asserted} currency={cur()} /> ·{' '}
+                            {t('imports.drift_books')} <Money amount={d.booked} currency={cur()} /> ·{' '}
+                            {t('imports.drift_diff')} <Money class="text-foreground" amount={sub(d.asserted, d.booked)} currency={cur()} signed />
                           </div>
+                          <Show when={d.first !== d.date || d.since}>
+                            <div class="text-xs text-muted-foreground">
+                              {d.since ? t('imports.drift_since', { since: fmt(d.since), first: fmt(d.first) }) : t('imports.drift_never', { first: fmt(d.first) })}
+                            </div>
+                          </Show>
+                        </div>
+                        <Show when={book.canEdit()}>
+                          <Button size="sm" variant="outline" onClick={() => setAdjusting(d)}>{t('imports.drift_adjust')}</Button>
                         </Show>
                       </div>
-                      <Show when={book.canEdit()}>
-                        <Button size="sm" variant="outline" onClick={() => setAdjusting(d)}>{t('imports.drift_adjust')}</Button>
-                      </Show>
-                    </div>
-                  );
-                }}
-              </For>
-            </CardContent>
-          </Card>
-        </Show>
+                    );
+                  }}
+                </For>
+              </CardContent>
+            </Card>
+          </Show>
+        </LoadBoundary>
 
-        <Show when={(sources() ?? []).length}>
-          <Card>
-            <CardHeader>
-              <CardTitle>{t('imports.sources_title')}</CardTitle>
-              <CardDescription>{unmapped().length ? t('imports.sources_unmapped', { count: unmapped().length }) : t('imports.sources_hint')}</CardDescription>
-            </CardHeader>
-            <CardContent class="grid gap-3">
-              <For each={sources()}>
-                {(s) => (
-                  <div class="grid items-center gap-2 sm:grid-cols-[1fr_20rem]" data-testid={`source-${s.external_id}`}>
-                    <div class="min-w-0">
-                      <div class="flex items-center gap-2 truncate text-sm font-medium">
-                        {s.label || s.external_id}
-                        <Show when={sourceUnmapped(s)}>
-                          <Badge variant="warning">{t('imports.unmapped')}</Badge>
-                        </Show>
-                        <Show when={s.ignored}>
-                          <Badge variant="outline">{t('imports.not_imported')}</Badge>
-                        </Show>
-                        <Show when={s.kind === 'brokerage'}><Badge variant="outline">{t('imports.brokerage')}</Badge></Show>
+        <LoadBoundary onRetry={reloadCard(sources)} fallback={[]}>
+          <Show when={sources().length}>
+            <Card>
+              <CardHeader>
+                <CardTitle>{t('imports.sources_title')}</CardTitle>
+                <CardDescription>{unmapped().length ? t('imports.sources_unmapped', { count: unmapped().length }) : t('imports.sources_hint')}</CardDescription>
+              </CardHeader>
+              <CardContent class="grid gap-3">
+                <For each={sources()}>
+                  {(s) => (
+                    <div class="grid items-center gap-2 sm:grid-cols-[1fr_20rem]" data-testid={`source-${s.external_id}`}>
+                      <div class="min-w-0">
+                        <div class="flex items-center gap-2 truncate text-sm font-medium">
+                          {s.label || s.external_id}
+                          <Show when={sourceUnmapped(s)}>
+                            <Badge variant="warning">{t('imports.unmapped')}</Badge>
+                          </Show>
+                          <Show when={s.ignored}>
+                            <Badge variant="outline">{t('imports.not_imported')}</Badge>
+                          </Show>
+                          <Show when={s.kind === 'brokerage'}><Badge variant="outline">{t('imports.brokerage')}</Badge></Show>
+                        </div>
+                        <div class="truncate text-xs text-muted-foreground">
+                          {s.connector} · {s.external_id}
+                          <Show when={s.pending}> · {t('imports.waiting', { count: s.pending })}</Show>
+                        </div>
                       </div>
-                      <div class="truncate text-xs text-muted-foreground">
-                        {s.connector} · {s.external_id}
-                        <Show when={s.pending}> · {t('imports.waiting', { count: s.pending })}</Show>
-                      </div>
-                    </div>
-                    <Show
-                      when={!s.ignored}
-                      fallback={
-                        <div class="flex items-center justify-between gap-2 sm:justify-end">
-                          <span class="text-xs text-muted-foreground">{t('imports.not_imported_hint')}</span>
+                      <Show
+                        when={!s.ignored}
+                        fallback={
+                          <div class="flex items-center justify-between gap-2 sm:justify-end">
+                            <span class="text-xs text-muted-foreground">{t('imports.not_imported_hint')}</span>
+                            <Show when={book.canEdit()}>
+                              <Button size="sm" variant="outline" onClick={() => map(s.id, null)}>
+                                {t('imports.import_again')}
+                              </Button>
+                            </Show>
+                          </div>
+                        }
+                      >
+                        <div class="grid min-w-0 gap-1">
+                          <Show
+                            when={s.kind === 'brokerage'}
+                            fallback={
+                              <AccountCombobox
+                                value={s.account_id}
+                                onChange={(id) => book.canEdit() && map(s.id, id)}
+                                filter={(a) => a.class === 'asset' || a.class === 'liability'}
+                                placeholder={t('imports.map_to')}
+                              />
+                            }
+                          >
+                            <div class="grid min-w-0 gap-2">
+                              <AccountCombobox
+                                value={s.account_id}
+                                onChange={(id) => book.canEdit() && map(s.id, id, s.settlement_account_id)}
+                                filter={(a) => a.class === 'asset'}
+                                allowPlaceholders
+                                placeholder={t('imports.securities_under')}
+                                aria-label={t('imports.securities_under')}
+                              />
+                              <AccountCombobox
+                                value={s.settlement_account_id}
+                                onChange={(id) => book.canEdit() && map(s.id, s.account_id, id)}
+                                filter={(a) => a.class === 'asset'}
+                                placeholder={t('imports.settles_through')}
+                                aria-label={t('imports.settles_through')}
+                              />
+                            </div>
+                          </Show>
                           <Show when={book.canEdit()}>
-                            <Button size="sm" variant="outline" onClick={() => map(s.id, null)}>
-                              {t('imports.import_again')}
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              class="justify-self-end text-muted-foreground"
+                              title={t('imports.dont_import_hint')}
+                              onClick={() => map(s.id, null, null, true)}
+                            >
+                              {t('imports.dont_import')}
                             </Button>
                           </Show>
                         </div>
-                      }
-                    >
-                      <div class="grid min-w-0 gap-1">
-                        <Show
-                          when={s.kind === 'brokerage'}
-                          fallback={
-                            <AccountCombobox
-                              value={s.account_id}
-                              onChange={(id) => book.canEdit() && map(s.id, id)}
-                              filter={(a) => a.class === 'asset' || a.class === 'liability'}
-                              placeholder={t('imports.map_to')}
-                            />
-                          }
-                        >
-                          <div class="grid min-w-0 gap-2">
-                            <AccountCombobox
-                              value={s.account_id}
-                              onChange={(id) => book.canEdit() && map(s.id, id, s.settlement_account_id)}
-                              filter={(a) => a.class === 'asset'}
-                              allowPlaceholders
-                              placeholder={t('imports.securities_under')}
-                              aria-label={t('imports.securities_under')}
-                            />
-                            <AccountCombobox
-                              value={s.settlement_account_id}
-                              onChange={(id) => book.canEdit() && map(s.id, s.account_id, id)}
-                              filter={(a) => a.class === 'asset'}
-                              placeholder={t('imports.settles_through')}
-                              aria-label={t('imports.settles_through')}
-                            />
-                          </div>
-                        </Show>
-                        <Show when={book.canEdit()}>
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            class="justify-self-end text-muted-foreground"
-                            title={t('imports.dont_import_hint')}
-                            onClick={() => map(s.id, null, null, true)}
-                          >
-                            {t('imports.dont_import')}
-                          </Button>
-                        </Show>
-                      </div>
-                    </Show>
-                  </div>
-                )}
-              </For>
-            </CardContent>
-          </Card>
-        </Show>
+                      </Show>
+                    </div>
+                  )}
+                </For>
+              </CardContent>
+            </Card>
+          </Show>
+        </LoadBoundary>
 
-        <Show when={!queue.loading || queue()} fallback={<Skeleton class="h-64 w-full" />}>
+        <LoadBoundary onRetry={reloadCard(queue)} fallback={<Skeleton class="h-64 w-full" />}>
           <Show
-            when={(queue() ?? []).length}
+            when={queue().length}
             fallback={
               <EmptyState icon={<Inbox />} title={t('imports.empty')}>
                 <p class="text-sm text-muted-foreground">{t('imports.empty_hint')}</p>
@@ -496,10 +512,13 @@ export default function Imports() {
                             <Checkbox
                               checked={splitting(r)}
                               onChange={(e) => {
-                                const s = new Set(noSplit());
-                                if (e.currentTarget.checked) s.delete(r.id);
-                                else s.add(r.id);
-                                setNoSplit(s);
+                                const checked = e.currentTarget.checked;
+                                setNoSplit((cur) => {
+                                  const s = new Set(cur);
+                                  if (checked) s.delete(r.id);
+                                  else s.add(r.id);
+                                  return s;
+                                });
                               }}
                               label={t('imports.split_by_items')}
                             />
@@ -517,7 +536,7 @@ export default function Imports() {
                             <AccountCombobox
                               class="min-w-0 flex-1"
                               value={category(r)}
-                              onChange={(id) => setChosen({ ...chosen(), [r.id]: id })}
+                              onChange={(id) => setChosen((c) => ({ ...c, [r.id]: id }))}
                               placeholder={t('imports.choose_category')}
                             />
                             <Show when={book.canEdit()}>
@@ -559,7 +578,10 @@ export default function Imports() {
                               class="w-32"
                               value={cashShown(r)}
                               disabled={!book.canEdit()}
-                              onInput={(e) => setCashTyped({ ...cashTyped(), [r.id]: e.currentTarget.value })}
+                              onInput={(e) => {
+                                const value = e.currentTarget.value;
+                                setCashTyped((c) => ({ ...c, [r.id]: value }));
+                              }}
                             />
                             <span>{r.currency}</span>
                           </label>
@@ -581,53 +603,55 @@ export default function Imports() {
               </div>
             </div>
           </Show>
-        </Show>
+        </LoadBoundary>
 
-        <Show when={(rules() ?? []).length}>
-          <Card>
-            <CardHeader>
-              <CardTitle>{t('imports.rules_title')}</CardTitle>
-              <CardDescription>{t('imports.rules_hint')}</CardDescription>
-            </CardHeader>
-            <CardContent class="grid gap-1">
-              <For each={rules()}>
-                {(x) => (
-                  <div class="flex items-center justify-between gap-2 text-sm">
-                    <span class="min-w-0 truncate">
-                      <span class="font-mono">“{x.pattern}”</span> → {accountName(x.account_id)}
-                      <Show when={x.source_account_id}>
-                        {(sid) => <span class="text-muted-foreground"> · {sources()?.find((s) => s.id === sid())?.label}</span>}
+        <LoadBoundary onRetry={reloadCard(rules)} fallback={[]}>
+          <Show when={rules().length}>
+            <Card>
+              <CardHeader>
+                <CardTitle>{t('imports.rules_title')}</CardTitle>
+                <CardDescription>{t('imports.rules_hint')}</CardDescription>
+              </CardHeader>
+              <CardContent class="grid gap-1">
+                <For each={rules()}>
+                  {(x) => (
+                    <div class="flex items-center justify-between gap-2 text-sm">
+                      <span class="min-w-0 truncate">
+                        <span class="font-mono">“{x.pattern}”</span> → {accountName(x.account_id)}
+                        <Show when={x.source_account_id}>
+                          {(sid) => <span class="text-muted-foreground"> · {sources().find((s) => s.id === sid())?.label}</span>}
+                        </Show>
+                      </span>
+                      <Show when={book.canEdit()}>
+                        <Button size="icon" variant="ghost" aria-label={t('common.delete')} onClick={() => removeRule(x.id)}>
+                          <Trash2 />
+                        </Button>
                       </Show>
-                    </span>
-                    <Show when={book.canEdit()}>
-                      <Button size="icon" variant="ghost" aria-label={t('common.delete')} onClick={() => removeRule(x.id)}>
-                        <Trash2 />
-                      </Button>
-                    </Show>
-                  </div>
-                )}
-              </For>
-            </CardContent>
-          </Card>
-        </Show>
+                    </div>
+                  )}
+                </For>
+              </CardContent>
+            </Card>
+          </Show>
+        </LoadBoundary>
+
       </div>
 
-      <CsvImportDialog open={csvOpen()} onOpenChange={setCsvOpen} onImported={reload} />
+      <CsvImportDialog open={csvOpen()} onOpenChange={setCsvOpen} onImported={reloadAll} />
       <BalanceDialog
         open={!!adjusting()}
         onOpenChange={(o) => !o && setAdjusting(null)}
         account={adjusting() ? book.byId().get(adjusting()!.account_id) ?? null : null}
         known={adjusting() ?? undefined}
-        onDone={reload}
+        onDone={reloadAll}
       />
-      <StatementsDialog open={pdfOpen()} onOpenChange={setPdfOpen} onImported={reload} />
+      <StatementsDialog open={pdfOpen()} onOpenChange={setPdfOpen} onImported={reloadAll} />
       <RuleDialog
         row={ruleFor()}
         category={ruleFor() ? category(ruleFor()!) : null}
         onClose={() => setRuleFor(null)}
         onSaved={() => {
-          refetchRules();
-          refetchQueue();
+          retry(rules, queue)();
           setChosen({});
         }}
       />
@@ -645,16 +669,14 @@ function RuleDialog(props: { row: ImportRow | null; category: number | null; onC
 
   // Fill the form each time it opens for a row.
   createEffect(
-    on(
-      () => props.row,
-      (r) => {
-        if (!r) return;
-        setPattern(suggestPattern(r));
-        setAccount(props.category);
-        setOnlySource(false);
-        setErrors({});
-      },
-    ),
+    () => props.row,
+    (r) => {
+      if (!r) return;
+      setPattern(suggestPattern(r));
+      setAccount(props.category);
+      setOnlySource(false);
+      setErrors({});
+    },
   );
 
   const save = async (e: Event) => {

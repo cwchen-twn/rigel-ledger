@@ -1,16 +1,22 @@
 import { useNavigate } from '@solidjs/router';
-import { createContext, createEffect, createResource, onCleanup, useContext, type ParentComponent, type Resource } from 'solid-js';
+import { createContext, createEffect, createMemo, createSignal, flush, onCleanup, useContext, type Accessor, type ParentComponent } from 'solid-js';
 import { api, ApiError, setUnauthenticatedHandler } from '~/api/client';
 import type { Commodity, CommodityKind, LoginResult, Settings, Theme, User } from '~/api/types';
 import { useI18n } from '~/i18n';
+import { reload as reloadSource } from '~/lib/reload';
 
 interface Session {
-  user: Resource<User | null>;
-  /** Everything an account can hold: currencies, securities, points. */
-  commodities: Resource<Commodity[]>;
+  /** null when signed out. Not ready until /api/me answered; throws if it failed. */
+  user: Accessor<User | null>;
+  /**
+   * Everything an account can hold: currencies, securities, points. Not ready
+   * until loaded, and throws if that failed: kind() and decimals() must not
+   * guess, so read these under a LoadBoundary.
+   */
+  commodities: Accessor<Commodity[]>;
   refetchCommodities: () => void;
   /** ISO currencies only: book base, display currency, exchange rates. */
-  currencies: () => Commodity[] | undefined;
+  currencies: () => Commodity[];
   commodity: (code: string) => Commodity | undefined;
   kind: (code: string) => CommodityKind;
   decimals: (code: string) => number;
@@ -48,10 +54,20 @@ function applyTheme(theme: Theme) {
 export const SessionProvider: ParentComponent = (props) => {
   const navigate = useNavigate();
   const { setLocale } = useI18n();
-  const [user, { mutate, refetch }] = createResource(fetchMe);
-  const [commodities, { refetch: refetchCommodities }] = createResource(() => api.commodities());
-  const currencies = () => commodities()?.filter((c) => c.kind === 'currency');
-  const commodity = (code: string) => commodities()?.find((c) => c.code === code);
+  const [user, setMe] = createSignal<User | null>(() => fetchMe());
+  const commodities = createMemo(() => api.commodities());
+  const refetchCommodities = () => void reloadSource(commodities).catch(() => {});
+  const currencies = () => commodities().filter((c) => c.kind === 'currency');
+  const commodity = (code: string) => commodities().find((c) => c.code === code);
+
+  // Flushed at once: a refresh() in the same batch would drop the write, and
+  // the route guards would still see the old user when the caller navigates.
+  const mutate = (u: User | null) => {
+    setMe(u);
+    flush();
+  };
+  /** A failed reload shows in the guard that reads the user. */
+  const reload = () => reloadSource(user).then(() => {}, () => {});
 
   setUnauthenticatedHandler(() => {
     mutate(null);
@@ -60,19 +76,24 @@ export const SessionProvider: ParentComponent = (props) => {
 
   // Language and theme apply the moment settings change -- no reload.
   // Signed out, the pages follow the browser's language.
-  createEffect(() => {
-    const u = user();
-    if (u === null) {
-      const l = navigator.language?.slice(0, 2);
-      if (l === 'en' || l === 'zh' || l === 'es') setLocale(l);
-      return;
-    }
-    if (!u) return;
-    setLocale(u.language);
-    applyTheme(u.theme);
+  let theme: Theme = 'system';
+  createEffect(() => user(), {
+    effect: (u) => {
+      if (u === null) {
+        theme = 'system';
+        const l = navigator.language?.slice(0, 2);
+        if (l === 'en' || l === 'zh' || l === 'es') setLocale(l);
+        return;
+      }
+      theme = u.theme;
+      setLocale(u.language);
+      applyTheme(u.theme);
+    },
+    // A failed /api/me shows in the guard that reads the user.
+    error: () => {},
   });
   const media = matchMedia('(prefers-color-scheme: dark)');
-  const onMedia = () => applyTheme((user()?.theme ?? 'system') as Theme);
+  const onMedia = () => applyTheme(theme);
   media.addEventListener('change', onMedia);
   onCleanup(() => media.removeEventListener('change', onMedia));
 
@@ -92,13 +113,13 @@ export const SessionProvider: ParentComponent = (props) => {
       // Show the user at once; /api/me then adds the session's level.
       if (r.user) {
         mutate(r.user);
-        void refetch();
+        void reload();
       }
       return r;
     },
     signedIn: (u) => {
       mutate(u);
-      void refetch();
+      void reload();
     },
     async logout() {
       try {
@@ -114,16 +135,12 @@ export const SessionProvider: ParentComponent = (props) => {
       return u;
     },
     setUser: (u) => mutate(u),
-    refresh: async () => {
-      await refetch();
-    },
+    refresh: reload,
   };
 
-  return <Ctx.Provider value={session}>{props.children}</Ctx.Provider>;
+  return <Ctx value={session}>{props.children}</Ctx>;
 };
 
 export function useSession(): Session {
-  const ctx = useContext(Ctx);
-  if (!ctx) throw new Error('useSession must be used within SessionProvider');
-  return ctx;
+  return useContext(Ctx);
 }

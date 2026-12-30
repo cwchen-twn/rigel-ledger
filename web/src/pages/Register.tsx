@@ -46,7 +46,7 @@ export default function Register() {
             <Input type="email" autocomplete="email" required value={email()} onInput={(e) => setEmail(e.currentTarget.value)} />
           </Field>
           <Field label={t('auth.password')} error={errors().password}>
-            <Input type="password" autocomplete="new-password" minLength={8} required value={password()} onInput={(e) => setPassword(e.currentTarget.value)} />
+            <Input type="password" autocomplete="new-password" minlength={8} required value={password()} onInput={(e) => setPassword(e.currentTarget.value)} />
           </Field>
           <Show when={error() && Object.keys(errors()).length === 0}>
             <p role="alert" class="text-sm text-destructive">{error()}</p>

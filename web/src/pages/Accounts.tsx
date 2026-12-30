@@ -1,6 +1,7 @@
-import { A, useSearchParams } from '@solidjs/router';
-import { Archive, ArchiveRestore, Ellipsis, Pencil, Plus, Scale, Trash2 } from 'lucide-solid';
-import { batch, createEffect, createMemo, createResource, createSignal, For, on, Show } from 'solid-js';
+import { useSearchParams } from '@solidjs/router';
+import { Archive, ArchiveRestore, Ellipsis, Pencil, Plus, Scale, Trash2 } from '@lucide/solid';
+import { createEffect, createMemo, createSignal, For, Show, untrack } from 'solid-js';
+import { FieldBoundary, LoadBoundary, Quiet } from '~/components/LoadBoundary';
 import { api } from '~/api/client';
 import type { Account, AccountClass, CfClass, SourceAccount } from '~/api/types';
 import { PageHeader } from '~/components/AppShell';
@@ -17,6 +18,7 @@ import { commodityOptions } from '~/lib/options';
 import { Badge, Skeleton } from '~/components/ui/misc';
 import { toast } from '~/components/ui/toast';
 import { useI18n } from '~/i18n';
+import { createAmbient } from '~/lib/ambient';
 import { cn } from '~/lib/cn';
 import { today } from '~/lib/dates';
 import { parseAmount } from '~/lib/money';
@@ -33,9 +35,9 @@ function AccountDialog(props: {
   cls: AccountClass; // new top-level of
 }) {
   const { t, te, fieldErrors } = useI18n();
-  const { commodities, kind } = useSession();
+  const { commodities, kind, refetchCommodities } = useSession();
   const book = useBook();
-  const base = () => book.book()?.base_currency ?? 'USD';
+  const base = () => book.book().base_currency;
 
   const [name, setName] = createSignal('');
   const [code, setCode] = createSignal('');
@@ -52,35 +54,31 @@ function AccountDialog(props: {
   const [errors, setErrors] = createSignal<Record<string, string>>({});
   const [busy, setBusy] = createSignal(false);
 
+  // A snapshot at opening: only `open` is tracked.
   createEffect(
-    on(
-      () => props.open,
-      (open) => {
-        if (!open) return;
-        const a = props.account;
-        const p = props.parent;
-        batch(() => {
-          setErrors({});
-          setName(a?.name ?? '');
-          setCode(a?.code ?? '');
-          setCls(a?.class ?? p?.class ?? props.cls);
-          setParentId(a ? a.parent_id : p?.id ?? null);
-          setCommodity(a?.commodity ?? p?.commodity ?? base());
-          setIsCurrent(a?.is_current ?? p?.is_current ?? true);
-          setIsCash(a?.is_cash ?? false);
-          setCf(a?.cf_class ?? p?.cf_class ?? 'operating');
-          setPlaceholder(a?.is_placeholder ?? false);
-          setOpening('');
-          setOpeningBase('');
-          setOpeningDate(today());
-        });
-      },
-    ),
+    () => (props.open ? untrack(() => ({ a: props.account, p: props.parent, cls: props.cls, base: base() })) : null),
+    (s) => {
+      if (!s) return;
+      const { a, p } = s;
+      setErrors({});
+      setName(a?.name ?? '');
+      setCode(a?.code ?? '');
+      setCls(a?.class ?? p?.class ?? s.cls);
+      setParentId(a ? a.parent_id : p?.id ?? null);
+      setCommodity(a?.commodity ?? p?.commodity ?? s.base);
+      setIsCurrent(a?.is_current ?? p?.is_current ?? true);
+      setIsCash(a?.is_cash ?? false);
+      setCf(a?.cf_class ?? p?.cf_class ?? 'operating');
+      setPlaceholder(a?.is_placeholder ?? false);
+      setOpening('');
+      setOpeningBase('');
+      setOpeningDate(today());
+    },
   );
 
   const editing = () => !!props.account;
   const parents = () =>
-    (book.accounts() ?? []).filter((a) => a.class === cls() && a.id !== props.account?.id && !a.archived);
+    book.accounts().filter((a) => a.class === cls() && a.id !== props.account?.id && !a.archived);
   const takesOpening = () => !editing() && !placeholder() && (cls() === 'asset' || cls() === 'liability');
 
   const save = async (e: Event) => {
@@ -154,11 +152,13 @@ function AccountDialog(props: {
         <div class="grid gap-4 sm:grid-cols-2">
           <Show when={holdsCommodity(cls())}>
             <Field label={t('accounts.commodity')} hint={t('accounts.commodity_hint')} error={errors().commodity}>
-              <SearchSelect options={commodityOptions(commodities())} value={commodity()} disabled={editing()} onChange={(c) => {
-                setCommodity(c);
-                // Shares are bought and sold as investing activity (IAS 7).
-                if (kind(c) === 'security') setCf('investing');
-              }} />
+              <FieldBoundary onRetry={refetchCommodities}>
+                <SearchSelect options={commodityOptions(commodities())} value={commodity()} disabled={editing()} onChange={(c) => {
+                  setCommodity(c);
+                  // Shares are bought and sold as investing activity (IAS 7).
+                  if (kind(c) === 'security') setCf('investing');
+                }} />
+              </FieldBoundary>
             </Field>
           </Show>
           <Field label={t('accounts.code')}>
@@ -207,14 +207,14 @@ function AccountDialog(props: {
 export default function Accounts() {
   const [search, setSearch] = useSearchParams();
   const wanted = () => (typeof search.new === 'string' && QUICK_KINDS.includes(search.new as QuickKind) ? (search.new as QuickKind) : undefined);
-  const [quick, setQuick] = createSignal(!!wanted());
+  const [quick, setQuick] = createSignal(untrack(() => !!wanted()));
   const { t, te } = useI18n();
   const book = useBook();
   // Accounts whose institution's last reported balance disagrees with the books.
-  const [drift, { refetch: refetchDrift }] = createResource(book.id, (id) => api.drift(id).catch(() => []));
+  const [drift, refetchDrift] = createAmbient(() => api.drift(book.id()));
   const drifting = createMemo(() => new Set((drift() ?? []).map((d) => d.account_id)));
   // What feeds each account (#81): a card and its 發票載具, a broker and the bank it settles through.
-  const [sources] = createResource(book.id, (id) => api.importSources(id).catch(() => []));
+  const [sources] = createAmbient(() => api.importSources(book.id()));
   const fedBy = createMemo(() => {
     const m = new Map<number, SourceAccount[]>();
     for (const s of sources() ?? []) {
@@ -272,9 +272,9 @@ export default function Accounts() {
           <Show when={a().is_placeholder}><Badge variant="outline">{t('accounts.group')}</Badge></Show>
           <Show when={a().archived}><Badge>{t('accounts.archived')}</Badge></Show>
           <Show when={drifting().has(a().id)}>
-            <A href={`/b/${book.id()}/imports`} title={t('imports.drift_badge_hint')}>
+            <a href={`/b/${book.id()}/imports`} title={t('imports.drift_badge_hint')}>
               <Badge variant="warning">{t('imports.drift_badge')}</Badge>
-            </A>
+            </a>
           </Show>
           <Show when={a().commodity}><span class="w-10 text-right text-xs text-muted-foreground">{a().commodity}</span></Show>
           <Show when={book.canEdit()}>
@@ -296,7 +296,7 @@ export default function Accounts() {
             />
           </Show>
         </div>
-        <For each={kids(a().id, a().class)}>{(k) => <Row account={k} depth={props.depth + 1} />}</For>
+        <For each={kids(a().id, a().class)} keyed={(k) => k.id}>{(k) => <Row account={k()} depth={props.depth + 1} />}</For>
       </>
     );
   }
@@ -309,9 +309,11 @@ export default function Accounts() {
         actions={
           <>
             <Checkbox checked={showArchived()} onChange={(e) => setShowArchived(e.currentTarget.checked)} label={t('accounts.show_archived')} />
-            <Show when={book.canEdit()}>
-              <Button onClick={() => setQuick(true)}><Plus /> {t('accounts.quick_title')}</Button>
-            </Show>
+            <Quiet>
+              <Show when={book.canEdit()}>
+                <Button onClick={() => setQuick(true)}><Plus /> {t('accounts.quick_title')}</Button>
+              </Show>
+            </Quiet>
           </>
         }
       />
@@ -330,15 +332,23 @@ export default function Accounts() {
           book.refetchAccounts();
         }}
       />
-      <NewAccountDialog
-        open={quick()}
-        kind={wanted()}
-        onOpenChange={(o) => {
-          setQuick(o);
-          if (!o && search.new) setSearch({ new: undefined });
+      <Quiet>
+        <NewAccountDialog
+          open={quick()}
+          kind={wanted()}
+          onOpenChange={(o) => {
+            setQuick(o);
+            if (!o && search.new) setSearch({ new: undefined });
+          }}
+        />
+      </Quiet>
+      <LoadBoundary
+        onRetry={() => {
+          book.refetchBook();
+          book.refetchAccounts();
         }}
-      />
-      <Show when={book.accounts()} fallback={<Skeleton class="h-96 w-full" />}>
+        fallback={<Skeleton class="h-96 w-full" />}
+      >
         <div class="grid gap-4 lg:grid-cols-2">
           <For each={CLASS_ORDER}>
             {(cls) => (
@@ -352,13 +362,13 @@ export default function Accounts() {
                   </Show>
                 </CardHeader>
                 <CardContent class="px-4">
-                  <For each={kids(null, cls)}>{(a) => <Row account={a} depth={0} />}</For>
+                  <For each={kids(null, cls)} keyed={(a) => a.id}>{(a) => <Row account={a()} depth={0} />}</For>
                 </CardContent>
               </Card>
             )}
           </For>
         </div>
-      </Show>
+      </LoadBoundary>
       <AccountDialog
         open={dialog() !== null}
         onOpenChange={(o) => !o && setDialog(null)}

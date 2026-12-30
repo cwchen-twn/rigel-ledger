@@ -5,7 +5,7 @@ description: How to build or change rigel-ledger's SolidJS UI in its shadcn/ui-s
 
 # Frontend UI (rigel-ledger)
 
-SolidJS + Tailwind v4 + Kobalte, in shadcn/ui's design. shadcn/ui itself is
+SolidJS 2 + Tailwind v4 + Kobalte 2, in shadcn/ui's design. shadcn/ui itself is
 React-only; we keep its **look and copy-in model**: the components live in this
 repo (`web/src/components/ui/`), not in node_modules, and we change them freely.
 
@@ -44,10 +44,10 @@ repo (`web/src/components/ui/`), not in node_modules, and we change them freely.
    ancestor is the dialog itself, so pressing an option blurred the input and
    closed the list before the click selected anything (keyboard still worked).
    `onMouseDown={(e) => e.preventDefault()}` on the popup content fixes it.
-3. **Async `<option>`s.** Solid sets `<select value>` once; options that load
-   later made the browser show the first one (a USD line showed "AED"). The
-   shared `Select` re-applies `value` when its children change -- use it, not a
-   bare `<select>`.
+3. **Async `<option>`s.** The browser drops a `<select value>` set before its
+   option exists; options that load later made it show the first one (a USD line
+   showed "AED"). The shared `Select` re-applies `value` when its children
+   change -- use it, not a bare `<select>`.
 4. **Dark native controls need `color-scheme`.** Without it the browser draws a
    `<select>`'s option list (and date pickers, scrollbars) in its light default:
    white lists on a dark page. `globals.css` sets `color-scheme` on `:root`/`.dark`
@@ -59,6 +59,43 @@ repo (`web/src/components/ui/`), not in node_modules, and we change them freely.
    `document.documentElement.scrollWidth` at 390px.
 6. **`-0`.** js-big-decimal negates `"0"` to `"-0"`, which prints "-NT$0.00".
    Use `neg()` from `~/lib/money`, which returns `"0"`.
+7. **Kobalte reads `options` in its own body,** where a list still loading throws
+   instead of suspending. `SearchSelect` and `AccountCombobox` read it in a
+   `<Show>` first; do the same round any other Kobalte component given async data.
+8. **ARIA attributes and `spellcheck` take `'true'`/`'false'` strings.** Solid 2 writes
+   `true` as an empty attribute and leaves `false` out: `aria-invalid=""` reads as valid,
+   and `spellcheck={false}` let the browser check a bank user name.
+9. **Read props before the first `await`.** They are live: a poll that landed during the
+   request made an OTP typed for one challenge go to the next one.
+10. **A focused button that hides itself loses focus to Kobalte's trap**, which focuses the
+    dialog's first field again. `ui/dialog.tsx` keeps focus on the dialog (`keepPlace`), so
+    use `Dialog` and `Sheet`, not `K.Content` directly.
+11. **A closing menu always refocuses its trigger**, a frame later. `ui/dropdown-menu.tsx`
+    runs the chosen item after that, or a dialog it opens loses focus and typed text.
+
+## Solid 2: loading, reloading, effects
+
+Solid 1 habits compile and then break. API reference: `web/node_modules/solid-js/CHEATSHEET.md`;
+a `[CODE]` in the dev console: `skills/reactivity-diagnostics/SKILL.md` beside it.
+
+- **Load** with `createMemo(() => api.x(book.id()))`, read under a `LoadBoundary` (skeleton,
+  then the error with Retry), one per card, so that a failure stays in its card. One control:
+  `FieldBoundary`; a button or note that may be missing: `Quiet`. An async read in an effect's
+  compute does not reach the boundary: give that effect an `error` handler.
+- **`createAmbient`** is only for decoration (a badge, a book's name), where `undefined` is fine.
+  Never for commodities: a guessed `decimals()` or `kind()` shows wrong amounts.
+- **Reload** with `reload(memo)` or `retry(...)` from `~/lib/reload`, never a bare `refresh()`:
+  writes in the same batch wait for the load, so a saved dialog stayed open. Polled data goes
+  through `keepLast`; a reloaded list keeps its rows' DOM through `keepRows` or a keyed `<For>`.
+- **A control bound to a signal that feeds a load** shows `latest(signal)`, or it seems to
+  ignore the user until the load lands.
+- **Effects** are `createEffect(compute, apply)`: write only in the apply, in braces (a returned
+  setter value counts as a cleanup and stops the app).
+- **A form that fills on opening** tracks only `props.open` and takes the rest in one
+  `untrack(() => ({...}))` snapshot (see `TransactionSheet`), or a reload wipes what was typed.
+  That is the one use of `untrack`; never add it to silence a warning.
+- A read after a set in the same handler returns the old value: use the local value.
+- Links are plain `<a>`; `Redirect` replaces `<Navigate>`; active links use `useLinkState`.
 
 ## Money and dates
 

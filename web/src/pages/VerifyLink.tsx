@@ -1,5 +1,5 @@
 import { useNavigate, useSearchParams } from '@solidjs/router';
-import { onMount, Show, createSignal } from 'solid-js';
+import { createSignal, onSettled, Show } from 'solid-js';
 import { api } from '~/api/client';
 import { AuthCard } from '~/components/AuthCard';
 import { useI18n } from '~/i18n';
@@ -13,7 +13,7 @@ export default function VerifyLink() {
   const navigate = useNavigate();
   const [error, setError] = createSignal('');
 
-  onMount(async () => {
+  const verify = async () => {
     const token = typeof params.token === 'string' ? params.token : '';
     try {
       const { user } = await api.verifyLink(token);
@@ -22,6 +22,9 @@ export default function VerifyLink() {
     } catch (err) {
       setError(te(err));
     }
+  };
+  onSettled(() => {
+    void verify();
   });
 
   return (

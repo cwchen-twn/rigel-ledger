@@ -1,6 +1,7 @@
 import { useNavigate } from '@solidjs/router';
-import { createResource, createSignal, Show } from 'solid-js';
+import { createSignal, Show, untrack } from 'solid-js';
 import { api } from '~/api/client';
+import { FieldBoundary } from '~/components/LoadBoundary';
 import { Button } from '~/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '~/components/ui/card';
 import { Field, Input } from '~/components/ui/input';
@@ -8,17 +9,18 @@ import { SearchSelect } from '~/components/ui/search-select';
 import { toast } from '~/components/ui/toast';
 import { commodityOptions } from '~/lib/options';
 import { useI18n } from '~/i18n';
+import { createAmbient } from '~/lib/ambient';
 import { useSession } from '~/stores/session';
 
 export default function Onboarding() {
   const { t, te, fieldErrors } = useI18n();
-  const { user, currencies, refresh } = useSession();
+  const { user, currencies, refetchCommodities, refresh } = useSession();
   const navigate = useNavigate();
-  const [name, setName] = createSignal(t('onboarding.book_name_default'));
+  const [name, setName] = createSignal(untrack(() => t('onboarding.book_name_default')));
   // Reached again through "New book": say plainly that a bank account is not a book.
-  const [books] = createResource(() => api.books().catch(() => []));
+  const [books] = createAmbient(() => api.books());
   const another = () => (books()?.length ?? 0) > 0;
-  const [currency, setCurrency] = createSignal(user()?.display_currency ?? 'USD');
+  const [currency, setCurrency] = createSignal(untrack(() => user()?.display_currency ?? 'USD'));
   const [errors, setErrors] = createSignal<Record<string, string>>({});
   const [error, setError] = createSignal('');
   const [busy, setBusy] = createSignal(false);
@@ -84,7 +86,9 @@ export default function Onboarding() {
               <Input required placeholder={t('onboarding.book_name_placeholder')} value={name()} onInput={(e) => setName(e.currentTarget.value)} />
             </Field>
             <Field label={t('onboarding.base_currency')} hint={t('onboarding.base_currency_hint')} error={errors().base_currency}>
-              <SearchSelect options={commodityOptions(currencies())} value={currency()} onChange={setCurrency} />
+              <FieldBoundary onRetry={refetchCommodities}>
+                <SearchSelect options={commodityOptions(currencies())} value={currency()} onChange={setCurrency} />
+              </FieldBoundary>
             </Field>
             <Show when={error() && Object.keys(errors()).length === 0}>
               <p role="alert" class="text-sm text-destructive">{error()}</p>

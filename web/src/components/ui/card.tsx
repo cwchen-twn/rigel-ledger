@@ -1,12 +1,13 @@
 // Styled after shadcn/ui's Card (MIT).
-import { splitProps, type JSX } from 'solid-js';
+import type { JSX } from '@solidjs/web';
+import { omit } from 'solid-js';
 import { cn } from '~/lib/cn';
 
 type DivProps = JSX.HTMLAttributes<HTMLDivElement>;
 
 const wrap = (base: string) => (props: DivProps) => {
-  const [local, rest] = splitProps(props, ['class']);
-  return <div class={cn(base, local.class)} {...rest} />;
+  const rest = omit(props, 'class');
+  return <div class={cn(base, props.class)} {...rest} />;
 };
 
 export const Card = wrap('flex min-w-0 flex-col gap-4 rounded-xl border bg-card py-5 text-card-foreground shadow-xs');

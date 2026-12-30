@@ -1,12 +1,13 @@
 import { useNavigate } from '@solidjs/router';
-import { KeyRound } from 'lucide-solid';
-import { createResource, createSignal, For, Match, Show, Switch } from 'solid-js';
+import { KeyRound } from '@lucide/solid';
+import { createSignal, For, Match, Show, Switch } from 'solid-js';
 import { api } from '~/api/client';
 import type { LoginResult, SignInMethod } from '~/api/types';
 import { AuthCard } from '~/components/AuthCard';
 import { Button } from '~/components/ui/button';
 import { Field, Input } from '~/components/ui/input';
 import { useI18n } from '~/i18n';
+import { createAmbient } from '~/lib/ambient';
 import { cn } from '~/lib/cn';
 import { getPasskey, isCancelled, passkeysSupported } from '~/lib/webauthn';
 import { useSession } from '~/stores/session';
@@ -15,7 +16,8 @@ export default function Login() {
   const { t, te } = useI18n();
   const { login, signedIn } = useSession();
   const navigate = useNavigate();
-  const [config] = createResource(() => api.authConfig().catch(() => null));
+  // Decoration: without it the page offers no sign-up link.
+  const [config] = createAmbient(() => api.authConfig());
   const [username, setUsername] = createSignal('');
   const [password, setPassword] = createSignal('');
   const [error, setError] = createSignal('');
@@ -146,7 +148,7 @@ export default function Login() {
                   <button
                     type="button"
                     role="tab"
-                    aria-selected={method() === m}
+                    aria-selected={method() === m ? 'true' : 'false'}
                     onClick={() => pick(m)}
                     class={cn('flex-1 rounded-md px-2 py-1 text-xs', method() === m ? 'bg-background font-medium shadow-xs' : 'text-muted-foreground hover:text-foreground')}
                   >
