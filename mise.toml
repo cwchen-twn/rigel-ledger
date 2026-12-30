@@ -10,7 +10,7 @@ bun = "1.5.0"
 node = "24.24.0"                         # runs rigel-sync's TypeScript directly (type stripping)
 
 # The gate (`make lint` / `make audit`) and the dev targets: binaries, so nothing is `go run …@latest`
-"aqua:sqlc-dev/sqlc" = "1.31.1"          # make sqlc; make lint runs `sqlc diff`
+"aqua:sqlc-dev/sqlc" = "1.32.0"          # make sqlc; make lint runs `sqlc diff`
 "aqua:dominikh/go-tools/staticcheck" = "2026.2.2"
 "go:golang.org/x/vuln/cmd/govulncheck" = "1.10.0"
 "aqua:golang-migrate/migrate" = "4.20.1" # make migrations/*, db/reset
